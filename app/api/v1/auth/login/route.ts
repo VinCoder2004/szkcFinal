@@ -1,0 +1,69 @@
+import { connectDB } from "@/lib/connect";
+import adminModel from "@/models/adminSchema";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { NextRequest, NextResponse } from "next/server";
+
+const DEPT_HOME = {
+  vehicle: "/vehicle",
+  musical: "/musical",
+  appliance: "/appliances",
+  super: "/superadmin",
+} as const;
+
+export async function POST(req: NextRequest) {
+  const { email, password } = await req.json();
+  try {
+    if (!email || !password)
+      return NextResponse.json(
+        { success: false, message: "Invalid parameters" },
+        { status: 400 },
+      );
+    await connectDB();
+    const user = await adminModel.findOne({ email });
+    if (!user)
+      return NextResponse.json(
+        { success: false, message: "Admin doesn't exist" },
+        { status: 400 },
+      );
+    const verifyPassword = await bcrypt.compare(password, user.password);
+    if (!verifyPassword)
+      return NextResponse.json(
+        { success: false, message: "Invalid password" },
+        { status: 400 },
+      );
+    if (user.status === "unverified")
+      return NextResponse.json(
+        { success: false, message: "Awaiting admin approval" },
+        { status: 400 },
+      );
+    const response = NextResponse.json(
+      {
+        success: true,
+        message: "Logged in successfully",
+        redirect:
+          user.dept in DEPT_HOME
+            ? DEPT_HOME[user.dept as keyof typeof DEPT_HOME]
+            : "/",
+      },
+      { status: 200 },
+    );
+    const token = jwt.sign(
+      { id: user._id, dept: user.dept },
+      process.env.SECRET_KEY as string,
+      { expiresIn: "1d" },
+    );
+    response.cookies.set({
+      name: "tkn",
+      value: token,
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "strict",
+      maxAge: 60 * 60 * 24,
+    });
+    return response;
+  } catch (error) {
+    const err = error instanceof Error ? error.message : "Server Unreachable";
+    return NextResponse.json({ success: false, message: err }, { status: 500 });
+  }
+}
