@@ -34,8 +34,7 @@ const Page = () => {
       }
     } catch (error) {
       console.error(error);
-    }
-    finally{
+    } finally {
       setLoading(false);
     }
   };
