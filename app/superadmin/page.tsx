@@ -14,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { useTheme } from "next-themes";
 
 type DashboardSection =
   | "Overview"
@@ -453,6 +454,7 @@ const Page: React.FC = () => {
   const [activeSection, setActiveSection] =
     useState<DashboardSection>("Overview");
   const [search, setSearch] = useState("");
+  const { theme, setTheme } = useTheme();
   const [searchOpen, setSearchOpen] = useState(false);
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const [periodOpen, setPeriodOpen] = useState(false);
@@ -1153,11 +1155,11 @@ const Page: React.FC = () => {
                 aria-label="Toggle dark mode"
                 onClick={(event) => {
                   event.stopPropagation();
-                  setDarkMode(!darkMode);
+                  setTheme((theme) => theme === "light" ? "dark" : "light");
                 }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-sm hover:bg-accent"
               >
-                {darkMode ? "☀" : "◐"}
+                {theme === "light" ? "☀" : "◐"}
               </button>
               <div className="flex shrink-0 items-center gap-2 pl-1">
                 <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
