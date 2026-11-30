@@ -6,7 +6,6 @@ const SOURCES = {
   appliance:
     https(process.env.APPLIANCE_API_URL) ??
     "https://appliance-store.nightmare52506.workers.dev/api/sales-summary",
-  vehicle: https(process.env.VEHICLE_API_URL),
   musical: https(process.env.MUSICAL_API_URL),
 };
 
@@ -14,6 +13,29 @@ async function load(url?: string) {
   if (!url) return null;
   try {
     const res = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadVehicle() {
+  const url = https(process.env.SUPABASE_URL);
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  try {
+    const res = await fetch(`${url}/rest/v1/rpc/vehicle_sales_summary`, {
+      method: "POST",
+      headers: {
+        apikey: key,
+
+        ...(key.startsWith("eyJ") ? { Authorization: `Bearer ${key}` } : {}),
+        "Content-Type": "application/json",
+      },
+      body: "{}",
       cache: "no-store",
       signal: AbortSignal.timeout(8000),
     });
@@ -37,7 +59,7 @@ export async function GET(req: NextRequest) {
     );
   const [appliance, vehicle, musical] = await Promise.all([
     load(SOURCES.appliance),
-    load(SOURCES.vehicle),
+    loadVehicle(),
     load(SOURCES.musical),
   ]);
   return NextResponse.json({ appliance, vehicle, musical });

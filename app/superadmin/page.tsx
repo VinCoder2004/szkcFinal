@@ -6,6 +6,8 @@ import {
   AreaChart,
   CartesianGrid,
   Cell,
+  Line,
+  LineChart,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -79,6 +81,7 @@ type Metric = MetricDefinition & {
   data: number[];
   hasData: boolean;
   caption: string;
+  trend: number[];
 };
 
 const metricDefinitions: MetricDefinition[] = [
@@ -221,8 +224,10 @@ const statusStyle = (status: string): string => {
   return "bg-muted text-muted-foreground";
 };
 
+type MonthlyRow = { month: string; grossSales: number; orders: number };
 type Summary = {
   products?: { productId: string; grossSales: number }[];
+  monthly?: MonthlyRow[];
   grossSales?: number;
   completedOrders?: number;
   start?: string;
@@ -283,34 +288,59 @@ const MetricCard: React.FC<{ metric: Metric }> = ({ metric }) => (
     >
       {metric.value}
     </p>
+    {metric.trend.length > 1 && (
+      <div className="mt-2 h-8 w-full" aria-hidden="true">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart
+            data={metric.trend.map((value, index) => ({ index, value }))}
+          >
+            <Line
+              type="monotone"
+              dataKey="value"
+              stroke={metric.chart}
+              strokeWidth={1.8}
+              dot={false}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    )}
     <p className="mt-3 text-[10px] text-muted-foreground">{metric.caption}</p>
   </article>
 );
 
-const Graph: React.FC<{ data: { name: string; value: number }[] }> = ({
-  data,
-}) => (
-  <article className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
-    <div className="mb-3 flex items-start justify-between gap-2">
-      <div>
-        <h2 className="text-sm font-semibold">Revenue over time</h2>
-        <p className="mt-1 text-[10px] text-muted-foreground">
-          Top products by gross sales
-        </p>
-      </div>
-      <span className="text-sm text-muted-foreground">···</span>
-    </div>
-    <div className="h-56 w-full sm:h-64">
+type ChartSeries = { key: string; label: string; color: string };
+type MonthlyChartRow = Record<string, string | number | undefined>;
+
+// Monthly lines per division when the APIs provide monthly data, otherwise the top products.
+const RevenueChart: React.FC<{
+  data: { name: string; value: number }[];
+  monthly: MonthlyChartRow[];
+  series: ChartSeries[];
+  height: string;
+}> = ({ data, monthly, series, height }) => {
+  const byMonth = monthly.length > 0;
+  return (
+    <div className={`w-full ${height}`}>
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart
-          data={data}
+          data={byMonth ? monthly : data}
           margin={{ top: 8, right: 4, bottom: 0, left: -18 }}
         >
           <defs>
-            <linearGradient id="appliancesFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--chart-2)" stopOpacity={0.13} />
-              <stop offset="100%" stopColor="var(--chart-2)" stopOpacity={0} />
-            </linearGradient>
+            {series.map((item) => (
+              <linearGradient
+                key={item.key}
+                id={`${item.key}Fill`}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="1"
+              >
+                <stop offset="0%" stopColor={item.color} stopOpacity={0.13} />
+                <stop offset="100%" stopColor={item.color} stopOpacity={0} />
+              </linearGradient>
+            ))}
           </defs>
           <CartesianGrid
             vertical={false}
@@ -318,7 +348,7 @@ const Graph: React.FC<{ data: { name: string; value: number }[] }> = ({
             strokeDasharray="3 3"
           />
           <XAxis
-            dataKey="name"
+            dataKey={byMonth ? "month" : "name"}
             axisLine={false}
             tickLine={false}
             tick={{ fill: "var(--muted-foreground)", fontSize: 9 }}
@@ -329,22 +359,75 @@ const Graph: React.FC<{ data: { name: string; value: number }[] }> = ({
             tickFormatter={(value: number) => `₱${Math.round(value)}M`}
             tick={{ fill: "var(--muted-foreground)", fontSize: 9 }}
           />
-          <Area
-            type="monotone"
-            dataKey="value"
-            stroke="var(--chart-2)"
-            strokeWidth={1.8}
-            fill="url(#appliancesFill)"
-          />
+          {byMonth ? (
+            series.map((item) => (
+              <Area
+                key={item.key}
+                type="monotone"
+                dataKey={item.key}
+                stroke={item.color}
+                strokeWidth={1.8}
+                fill={`url(#${item.key}Fill)`}
+                connectNulls
+              />
+            ))
+          ) : (
+            <Area
+              type="monotone"
+              dataKey="value"
+              stroke="var(--chart-2)"
+              strokeWidth={1.8}
+              fill="var(--chart-2)"
+              fillOpacity={0.1}
+            />
+          )}
         </AreaChart>
       </ResponsiveContainer>
     </div>
-    <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-2 text-[10px] text-muted-foreground">
-      <span className="flex items-center gap-1.5">
-        <span className="h-2 w-2 rounded-full bg-chart-2" />
-        Appliances
-      </span>
+  );
+};
+
+const Graph: React.FC<{
+  data: { name: string; value: number }[];
+  monthly: MonthlyChartRow[];
+  series: ChartSeries[];
+  note: string;
+}> = ({ data, monthly, series, note }) => (
+  <article className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
+    <div className="mb-3">
+      <h2 className="text-sm font-semibold">
+        {monthly.length > 0 ? "Revenue over time" : "Top products"}
+      </h2>
+      <p className="mt-1 text-[10px] text-muted-foreground">
+        {monthly.length > 0
+          ? "Monthly gross sales (₱M)"
+          : "Gross sales (₱M) from live division data"}
+      </p>
     </div>
+    <RevenueChart
+      data={data}
+      monthly={monthly}
+      series={series}
+      height="h-56 sm:h-64"
+    />
+    {monthly.length > 0 && (
+      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-2 text-[10px] text-muted-foreground">
+        {series.map((item) => (
+          <span key={item.key} className="flex items-center gap-1.5">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: item.color }}
+            />
+            {item.label}
+          </span>
+        ))}
+      </div>
+    )}
+    {note && (
+      <p className="mt-2 text-center text-[10px] text-muted-foreground">
+        {note}
+      </p>
+    )}
   </article>
 );
 
@@ -422,6 +505,68 @@ const Page: React.FC = () => {
     )
     .sort((a, b) => b.value - a.value)
     .slice(0, 10);
+  const monthlyLive = selectedLive.filter((item) => item.data.monthly?.length);
+  const monthKeys = Array.from(
+    new Set(
+      monthlyLive.flatMap((item) =>
+        (item.data.monthly ?? []).map((row) => row.month),
+      ),
+    ),
+  ).sort();
+  const monthlyData: MonthlyChartRow[] = monthKeys.map((month) => ({
+    month: new Date(`${month}-01T00:00:00`).toLocaleString("en", {
+      month: "short",
+    }),
+    ...Object.fromEntries(
+      monthlyLive.map((item) => {
+        const row = item.data.monthly?.find((entry) => entry.month === month);
+        return [
+          item.key,
+          row ? Number((row.grossSales / 1_000_000).toFixed(2)) : undefined,
+        ];
+      }),
+    ),
+  }));
+  const chartSeries: ChartSeries[] = monthlyLive.map((item) => ({
+    key: item.key,
+    label: item.label,
+    color: item.color,
+  }));
+  const missingMonthly = selectedLive
+    .filter((item) => !item.data.monthly?.length)
+    .map((item) => item.label);
+  const chartNote =
+    monthlyLive.length > 0 && missingMonthly.length > 0
+      ? `Monthly data not available yet for: ${missingMonthly.join(", ")}`
+      : "";
+  // Sparklines only when every selected division has monthly data, so the trend matches the number shown.
+  const trendReady = isDataExist && missingMonthly.length === 0;
+  const monthlySum = (pick: (row: MonthlyRow) => number) =>
+    monthKeys.map((month) =>
+      selectedLive.reduce(
+        (sum, item) =>
+          sum +
+          pick(
+            item.data.monthly?.find((row) => row.month === month) ?? {
+              month,
+              grossSales: 0,
+              orders: 0,
+            },
+          ),
+        0,
+      ),
+    );
+  const trendFor = (index: number): number[] => {
+    if (!trendReady) return [];
+    if (index === 0) return monthlySum((row) => row.grossSales);
+    if (index === 1) return monthlySum((row) => row.orders);
+    if (index === 3) {
+      const gross = monthlySum((row) => row.grossSales);
+      const orders = monthlySum((row) => row.orders);
+      return gross.map((value, i) => (orders[i] > 0 ? value / orders[i] : 0));
+    }
+    return [];
+  };
   const totals = isDataExist
     ? {
         revenue: selectedLive.reduce(
@@ -457,6 +602,7 @@ const Page: React.FC = () => {
       positive: true,
       data: definition.values,
       hasData: live !== null,
+      trend: live !== null ? trendFor(index) : [],
       caption:
         live !== null && totals ? totals.range : "Not provided by any API yet",
     };
@@ -1092,7 +1238,14 @@ const Page: React.FC = () => {
                   className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-[1.65fr_1fr]"
                   aria-label="Revenue analytics"
                 >
-                  {isDataExist && <Graph data={salesData} />}
+                  {isDataExist && (
+                    <Graph
+                      data={salesData}
+                      monthly={monthlyData}
+                      series={chartSeries}
+                      note={chartNote}
+                    />
+                  )}
                   {isDataExist ? (
                     <article className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
                       <div>
@@ -1734,43 +1887,17 @@ const Page: React.FC = () => {
                       Revenue performance
                     </h2>
                     <p className="mt-1 text-[10px] text-muted-foreground">
-                      Top products by gross sales (₱M)
+                      Monthly gross sales when available, otherwise top products
+                      (₱M)
                     </p>
                     {isDataExist && (
-                      <div className="mt-3 h-64">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={salesData}>
-                            <CartesianGrid
-                              vertical={false}
-                              stroke="var(--border)"
-                              strokeDasharray="3 3"
-                            />
-                            <XAxis
-                              dataKey="name"
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{
-                                fill: "var(--muted-foreground)",
-                                fontSize: 10,
-                              }}
-                            />
-                            <YAxis
-                              axisLine={false}
-                              tickLine={false}
-                              tick={{
-                                fill: "var(--muted-foreground)",
-                                fontSize: 10,
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="value"
-                              stroke="var(--chart-2)"
-                              fill="var(--chart-2)"
-                              fillOpacity={0.08}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
+                      <div className="mt-3">
+                        <RevenueChart
+                          data={salesData}
+                          monthly={monthlyData}
+                          series={chartSeries}
+                          height="h-64"
+                        />
                       </div>
                     )}
                   </article>
