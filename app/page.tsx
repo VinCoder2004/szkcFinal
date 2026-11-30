@@ -2,7 +2,7 @@
 
 import { Spinner } from "@/components/ui/spinner";
 import { login } from "@/hooks/actions";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { toast } from "sonner";
 
 const Page = () => {
@@ -11,7 +11,11 @@ const Page = () => {
     password: "",
   });
   const [loading, setLoading] = useState(false);
-  const currentYear = new Date().getFullYear();
+  const [currentYear, setCurrentYear] = useState<number | null>(null);
+
+  useEffect(() => {
+    setCurrentYear(new Date().getFullYear());
+  }, []);
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
     setUser((prev) => ({ ...prev, [name]: value }));
@@ -90,7 +94,7 @@ const Page = () => {
         </div>
 
         <div className="relative z-10 flex items-center justify-between border-t border-white/10 pt-5 text-xs text-slate-500">
-          <span>© 2025 - {currentYear} SZKC Industry</span>
+          <span>© {currentYear ?? "2026"} SZKC Industry</span>
           <span>Secure organization access</span>
         </div>
       </section>
