@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 
 
 const adminSchema = new mongoose.Schema({
+    fullName: {type:String, trim: true, default: ""},
     email: {type:String, required: true, trim: true},
     password: {type:String, required: true, trim: true},
     status: {type:String, enum: ['verified', 'unverified'], default: "unverified"},
