@@ -12,9 +12,14 @@ const DEPT_HOME = {
 } as const;
 
 export async function POST(req: NextRequest) {
-  const { email, password } = await req.json();
   try {
-    if (!email || !password)
+    const { email, password } = await req.json();
+    if (
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !email ||
+      !password
+    )
       return NextResponse.json(
         { success: false, message: "Invalid parameters" },
         { status: 400 },
@@ -23,13 +28,13 @@ export async function POST(req: NextRequest) {
     const user = await adminModel.findOne({ email });
     if (!user)
       return NextResponse.json(
-        { success: false, message: "Admin doesn't exist" },
+        { success: false, message: "Invalid email or password" },
         { status: 400 },
       );
     const verifyPassword = await bcrypt.compare(password, user.password);
     if (!verifyPassword)
       return NextResponse.json(
-        { success: false, message: "Invalid password" },
+        { success: false, message: "Invalid email or password" },
         { status: 400 },
       );
     if (user.status === "unverified")
@@ -59,11 +64,14 @@ export async function POST(req: NextRequest) {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
+      path: "/",
       maxAge: 60 * 60 * 24,
     });
     return response;
-  } catch (error) {
-    const err = error instanceof Error ? error.message : "Server Unreachable";
-    return NextResponse.json({ success: false, message: err }, { status: 500 });
+  } catch {
+    return NextResponse.json(
+      { success: false, message: "Server Unreachable" },
+      { status: 500 },
+    );
   }
 }
