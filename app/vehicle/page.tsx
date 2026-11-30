@@ -331,7 +331,7 @@ function Dashboard() {
           (!payment || o.payment === payment) &&
           (!region || o.city === region),
       ),
-    [range, customStart, customEnd, category, payment, region],
+    [orders, range, customStart, customEnd, category, payment, region],
   );
   const closed = sales(scoped);
   const revenue = sum(closed);

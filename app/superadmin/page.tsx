@@ -53,7 +53,9 @@ type StaffMember = {
   id: string;
   name: string;
   email: string;
-  organization: Exclude<OrganizationName, "All Organizations">;
+  organization:
+    | Exclude<OrganizationName, "All Organizations">
+    | "All Divisions";
   department: Department;
   role: StaffRole;
   status: StaffStatus;
@@ -92,7 +94,7 @@ const metricDefinitions: MetricDefinition[] = [
     values: [4, 5, 3, 6, 4, 7, 5, 6, 4, 7, 5, 6],
   },
   {
-    label: "Total Orders",
+    label: "Completed Orders",
     icon: "▣",
     chart: "var(--chart-2)",
     values: [3, 5, 4, 6, 5, 7, 4, 5, 6, 4, 7, 6],
@@ -161,22 +163,21 @@ const navigation: { label: DashboardSection; icon: string; badge?: string }[] =
     { label: "Customers", icon: "♙" },
     { label: "Staff & Roles", icon: "♧" },
     { label: "Reports", icon: "▤" },
-    { label: "Activity Log", icon: "◷", badge: "8" },
+    { label: "Activity Log", icon: "◷" },
     { label: "Settings", icon: "⚙" },
   ];
 
 const initialStaff: StaffMember[] = [];
 
-const orders: {
+type OrderRow = {
   id: string;
   customer: string;
   organization: string;
   date: string;
   amount: string;
   status: string;
-}[] = [];
-
-const inventory: {
+};
+type InventoryRow = {
   sku: string;
   item: string;
   organization: string;
@@ -184,24 +185,31 @@ const inventory: {
   stock: number;
   reorder: number;
   status: string;
-}[] = [];
-
-const customers: {
+};
+type CustomerRow = {
   name: string;
   email: string;
   organization: string;
   orders: number;
   lifetimeValue: string;
   status: string;
-}[] = [];
-
-const activities: {
+};
+type ActivityRow = {
   action: string;
   user: string;
   target: string;
   time: string;
   type: string;
-}[] = [];
+};
+type VehicleDetail = {
+  orders: OrderRow[];
+  inventory: InventoryRow[];
+  customers: CustomerRow[];
+  activities: ActivityRow[];
+  activeCustomers: number;
+  lowStock: number;
+  marginPct: number | null;
+};
 
 const searchItems: SearchItem[] = [];
 
@@ -226,7 +234,14 @@ const statusStyle = (status: string): string => {
 
 type MonthlyRow = { month: string; grossSales: number; orders: number };
 type Summary = {
-  products?: { productId: string; grossSales: number }[];
+  products?: {
+    productId: string;
+    productName?: string;
+    model?: string;
+    unitsSold?: number;
+    completedOrders?: number;
+    grossSales: number;
+  }[];
   monthly?: MonthlyRow[];
   grossSales?: number;
   completedOrders?: number;
@@ -450,7 +465,10 @@ const Page: React.FC = () => {
     null,
   );
   const [divisions, setDivisions] = useState<
-    Partial<Record<DivisionKey, Summary | null>>
+    Partial<Record<DivisionKey, Summary | null>> & {
+      vehicleDetail?: VehicleDetail | null;
+      admins?: StaffMember[];
+    }
   >({});
   const [staff, setStaff] = useState<StaffMember[]>(initialStaff);
   const [departmentFilter, setDepartmentFilter] = useState<
@@ -476,6 +494,15 @@ const Page: React.FC = () => {
       .then((data) => data.success && setMe(data))
       .catch(() => setMe(null));
   }, []);
+  const detail = divisions.vehicleDetail ?? null;
+  const orders = detail?.orders ?? [];
+  const inventory = detail?.inventory ?? [];
+  const customers = detail?.customers ?? [];
+  const activities = detail?.activities ?? [];
+  const admins = divisions.admins;
+  useEffect(() => {
+    if (admins) setStaff(admins);
+  }, [admins]);
   const router = useRouter();
   const logout = async () => {
     await fetch("/api/v1/auth/logout", { method: "POST" });
@@ -499,12 +526,23 @@ const Page: React.FC = () => {
   const salesData = selectedLive
     .flatMap((item) =>
       (item.data.products ?? []).map((product) => ({
-        name: product.productId,
+        name: product.productName
+          ? product.productName.length > 26
+            ? `${product.productName.slice(0, 25)}…`
+            : product.productName
+          : product.productId,
         value: Number((product.grossSales / 1_000_000).toFixed(2)),
       })),
     )
     .sort((a, b) => b.value - a.value)
     .slice(0, 10);
+  const applianceTop = (
+    selectedLive.find((item) => item.key === "appliance")?.data.products ?? []
+  )
+    .filter((product) => product.productName)
+    .slice()
+    .sort((a, b) => b.grossSales - a.grossSales)
+    .slice(0, 15);
   const monthlyLive = selectedLive.filter((item) => item.data.monthly?.length);
   const monthKeys = Array.from(
     new Set(
@@ -516,6 +554,7 @@ const Page: React.FC = () => {
   const monthlyData: MonthlyChartRow[] = monthKeys.map((month) => ({
     month: new Date(`${month}-01T00:00:00`).toLocaleString("en", {
       month: "short",
+      year: "2-digit",
     }),
     ...Object.fromEntries(
       monthlyLive.map((item) => {
@@ -584,6 +623,16 @@ const Page: React.FC = () => {
       }
     : null;
   const liveValue = (index: number): string | null => {
+    const vehicleInScope =
+      detail &&
+      (organization === "All Organizations" ||
+        organization === "Vehicles Division");
+    if (vehicleInScope && detail) {
+      if (index === 2) return detail.activeCustomers.toLocaleString("en-PH");
+      if (index === 4 && detail.marginPct !== null)
+        return `${detail.marginPct.toFixed(1)}%`;
+      if (index === 5) return String(detail.lowStock);
+    }
     if (!totals) return null;
     if (index === 0) return formatCurrency(Math.round(totals.revenue));
     if (index === 1) return totals.orders.toLocaleString("en-PH");
@@ -604,7 +653,11 @@ const Page: React.FC = () => {
       hasData: live !== null,
       trend: live !== null ? trendFor(index) : [],
       caption:
-        live !== null && totals ? totals.range : "Not provided by any API yet",
+        live !== null && totals
+          ? [2, 4, 5].includes(index) && selectedLive.length > 1
+            ? "Vehicles Division only"
+            : totals.range
+          : "Not provided by any API yet",
     };
   });
   const organizations = divisionKeys.map((key) => {
@@ -893,9 +946,9 @@ const Page: React.FC = () => {
                 {!sidebarCollapsed && (
                   <>
                     <span className="flex-1">{item.label}</span>
-                    {item.badge && (
+                    {item.label === "Activity Log" && activities.length > 0 && (
                       <span className="rounded-full bg-sidebar-accent px-1.5 py-0.5 text-[9px]">
-                        {item.badge}
+                        {activities.length}
                       </span>
                     )}
                   </>
@@ -1444,6 +1497,65 @@ const Page: React.FC = () => {
                 />
               ))}
 
+            {activeSection === "Sales & Orders" && applianceTop.length > 0 && (
+              <section className="mt-6 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                <div className="border-b border-border p-4 sm:p-5">
+                  <h2 className="text-sm font-semibold">
+                    Appliances · top products by sales
+                  </h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Live from the Appliances sales summary. Individual orders
+                    are not provided yet.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[720px] text-left text-xs">
+                    <thead className="bg-muted/60 text-muted-foreground">
+                      <tr>
+                        {[
+                          "Product",
+                          "Model",
+                          "Units sold",
+                          "Orders",
+                          "Gross sales",
+                        ].map((label) => (
+                          <th key={label} className="px-4 py-3 font-medium">
+                            {label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {applianceTop.map((product) => (
+                        <tr
+                          key={product.productId}
+                          className="border-t border-border"
+                        >
+                          <td className="px-4 py-3 font-medium">
+                            {product.productName}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-muted-foreground">
+                            {product.model ?? "—"}
+                          </td>
+                          <td className="px-4 py-3">
+                            {(product.unitsSold ?? 0).toLocaleString("en-PH")}
+                          </td>
+                          <td className="px-4 py-3">
+                            {(product.completedOrders ?? 0).toLocaleString(
+                              "en-PH",
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-semibold">
+                            {formatCurrency(Math.round(product.grossSales))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
             {activeSection === "Inventory" &&
               (visibleInventory.length ? (
                 <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
@@ -1453,8 +1565,7 @@ const Page: React.FC = () => {
                         Inventory alerts
                       </h2>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Mock stock counts that have reached their reorder
-                        threshold.
+                        Stock counts that have reached their reorder threshold.
                       </p>
                     </div>
                     <span className="rounded-full bg-destructive/10 px-2.5 py-1 text-[10px] font-semibold text-destructive">

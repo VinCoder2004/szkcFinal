@@ -85,17 +85,12 @@ export function mapOrder(o: any): Order {
     staff: o.vehicle_staff?.name ?? "—",
     testDrives: Number(o.test_drives || 0),
     walkIns: Number(o.walk_ins || 0),
-    service: Number(o.service_requests ?? o.service ?? o.services ?? 0),
+    service: Number(o.service_visits ?? 0),
   };
 }
 
 export const hasServiceField = (rows: any[]) =>
-  rows.some(
-    (o) =>
-      o.service_requests !== undefined ||
-      o.service !== undefined ||
-      o.services !== undefined,
-  );
+  rows.some((o) => o.service_visits !== undefined);
 
 export function mapStock(u: any): StockItem {
   return {
