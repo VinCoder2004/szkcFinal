@@ -56,7 +56,9 @@ export async function proxy(req: NextRequest) {
 
   const home = DEPT_HOME[dept];
 
-  if (dept === "appliance" && (isLoginPage || protectedBase === home)) {
+  if (dept === "appliance" && isLoginPage) return NextResponse.next();
+
+  if (dept === "appliance" && protectedBase === home) {
     return NextResponse.redirect(new URL(APPLIANCE_ADMIN_URL));
   }
 
