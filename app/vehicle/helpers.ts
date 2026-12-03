@@ -99,29 +99,57 @@ export function mapOrder(o: any): Order {
   };
 }
 
-// Steps shown in the order drawer. Online reservations follow the dealership visit; walk-in orders are unchanged.
-export function journeySteps(o: Order): { label: string; done: boolean; note: string }[] {
+export function journeySteps(
+  o: Order,
+): { label: string; done: boolean; note: string }[] {
   const delivered = o.status === "Delivered";
   if (o.channel === "Online") {
     if (o.status === "Cancelled") {
       return [
         { label: "Reserved online", done: true, note: o.date },
-        { label: "Reservation cancelled", done: true, note: "Vehicle released back to stock" },
+        {
+          label: "Reservation cancelled",
+          done: true,
+          note: "Vehicle released back to stock",
+        },
       ];
     }
     const visited = o.status === "Approved" || delivered;
     return [
       { label: "Reserved online", done: true, note: o.date },
-      { label: "Dealership visit and test drive", done: visited, note: visited ? "Completed" : "Waiting for the customer" },
-      { label: "Payment and paperwork", done: delivered, note: delivered ? "Completed" : "Pending" },
-      { label: "Vehicle delivered", done: delivered, note: delivered ? "Delivered" : "Awaiting delivery" },
+      {
+        label: "Dealership visit and test drive",
+        done: visited,
+        note: visited ? "Completed" : "Waiting for the customer",
+      },
+      {
+        label: "Payment and paperwork",
+        done: delivered,
+        note: delivered ? "Completed" : "Pending",
+      },
+      {
+        label: "Vehicle delivered",
+        done: delivered,
+        note: delivered ? "Delivered" : "Awaiting delivery",
+      },
     ];
   }
-  const last = delivered ? "Vehicle delivered" : o.status === "Cancelled" ? "Order cancelled" : "Awaiting delivery";
+  const last = delivered
+    ? "Vehicle delivered"
+    : o.status === "Cancelled"
+      ? "Order cancelled"
+      : "Awaiting delivery";
   return [
     { label: "Order placed", done: true, note: o.date },
     { label: "Test drive completed", done: true, note: "Completed" },
-    { label: o.payment === "Financed" ? "Financing reviewed" : "Cash payment confirmed", done: true, note: "Completed" },
+    {
+      label:
+        o.payment === "Financed"
+          ? "Financing reviewed"
+          : "Cash payment confirmed",
+      done: true,
+      note: "Completed",
+    },
     { label: last, done: delivered, note: o.status },
   ];
 }
@@ -182,7 +210,7 @@ export const money = (n: number, compact = false) =>
     : `₱${n.toLocaleString("en-PH", { maximumFractionDigits: 0 })}`;
 export const sum = (rows: Order[]) => rows.reduce((a, o) => a + o.amount, 0);
 export const sales = (rows: Order[]) =>
-  rows.filter((o) => o.status === "Delivered" || o.status === "Approved");
+  rows.filter((o) => o.status === "Delivered");
 export const group = (
   rows: Order[],
   field: "category" | "city" | "model" | "payment",

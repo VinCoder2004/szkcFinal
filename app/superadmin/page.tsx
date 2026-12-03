@@ -202,7 +202,7 @@ type ActivityRow = {
   time: string;
   type: string;
 };
-type VehicleDetail = {
+type DivisionDetail = {
   orders: OrderRow[];
   inventory: InventoryRow[];
   customers: CustomerRow[];
@@ -246,6 +246,9 @@ type Summary = {
   monthly?: MonthlyRow[];
   grossSales?: number;
   completedOrders?: number;
+  unitsSold?: number;
+  branchId?: string;
+  currency?: string;
   start?: string;
   end?: string;
 };
@@ -328,7 +331,6 @@ const MetricCard: React.FC<{ metric: Metric }> = ({ metric }) => (
 type ChartSeries = { key: string; label: string; color: string };
 type MonthlyChartRow = Record<string, string | number | undefined>;
 
-// Monthly lines per division when the APIs provide monthly data, otherwise the top products.
 const RevenueChart: React.FC<{
   data: { name: string; value: number }[];
   monthly: MonthlyChartRow[];
@@ -468,7 +470,8 @@ const Page: React.FC = () => {
   );
   const [divisions, setDivisions] = useState<
     Partial<Record<DivisionKey, Summary | null>> & {
-      vehicleDetail?: VehicleDetail | null;
+      vehicleDetail?: DivisionDetail | null;
+      applianceDetail?: DivisionDetail | null;
       admins?: StaffMember[];
     }
   >({});
@@ -496,11 +499,24 @@ const Page: React.FC = () => {
       .then((data) => data.success && setMe(data))
       .catch(() => setMe(null));
   }, []);
-  const detail = divisions.vehicleDetail ?? null;
-  const orders = detail?.orders ?? [];
-  const inventory = detail?.inventory ?? [];
-  const customers = detail?.customers ?? [];
-  const activities = detail?.activities ?? [];
+  const detailParts = (
+    [
+      ["vehicle", divisions.vehicleDetail],
+      ["appliance", divisions.applianceDetail],
+    ] as const
+  ).flatMap(([key, d]) => (d ? [{ key, ...divisionMeta[key], d }] : []));
+  const byRecent = <T,>(rows: T[], pick: (row: T) => string) =>
+    rows.slice().sort((a, b) => pick(b).localeCompare(pick(a)));
+  const orders = byRecent(
+    detailParts.flatMap((p) => p.d.orders),
+    (row) => row.date,
+  );
+  const inventory = detailParts.flatMap((p) => p.d.inventory);
+  const customers = detailParts.flatMap((p) => p.d.customers);
+  const activities = byRecent(
+    detailParts.flatMap((p) => p.d.activities),
+    (row) => row.time,
+  );
   const admins = divisions.admins;
   useEffect(() => {
     if (admins) setStaff(admins);
@@ -515,7 +531,7 @@ const Page: React.FC = () => {
   const firstName = me?.fullName ? me.fullName.split(" ")[0] : displayName;
 
   const query = search.trim().toLowerCase();
-  // A division is "live" once its API returns products. Add its URL in the stats route and it turns on here.
+
   const liveList = divisionKeys.flatMap((key) => {
     const data = divisions[key];
     return data?.products?.length ? [{ key, ...divisionMeta[key], data }] : [];
@@ -538,6 +554,9 @@ const Page: React.FC = () => {
     )
     .sort((a, b) => b.value - a.value)
     .slice(0, 10);
+  const applianceSummary = selectedLive.find(
+    (item) => item.key === "appliance",
+  )?.data;
   const applianceTop = (
     selectedLive.find((item) => item.key === "appliance")?.data.products ?? []
   )
@@ -624,16 +643,25 @@ const Page: React.FC = () => {
             : `${selectedLive.length} live divisions`,
       }
     : null;
+  const detailInScope = detailParts.filter(
+    (p) => organization === "All Organizations" || p.name === organization,
+  );
   const liveValue = (index: number): string | null => {
-    const vehicleInScope =
-      detail &&
-      (organization === "All Organizations" ||
-        organization === "Vehicles Division");
-    if (vehicleInScope && detail) {
-      if (index === 2) return detail.activeCustomers.toLocaleString("en-PH");
-      if (index === 4 && detail.marginPct !== null)
-        return `${detail.marginPct.toFixed(1)}%`;
-      if (index === 5) return String(detail.lowStock);
+    if (detailInScope.length) {
+      if (index === 2)
+        return detailInScope
+          .reduce((sum, p) => sum + p.d.activeCustomers, 0)
+          .toLocaleString("en-PH");
+      if (index === 5)
+        return String(detailInScope.reduce((sum, p) => sum + p.d.lowStock, 0));
+      if (index === 4) {
+        const withMargin = detailInScope.filter((p) => p.d.marginPct !== null);
+        const weight = (p: (typeof withMargin)[number]) =>
+          divisions[p.key]?.grossSales ?? 0;
+        const total = withMargin.reduce((sum, p) => sum + weight(p), 0);
+        if (withMargin.length && total > 0)
+          return `${(withMargin.reduce((sum, p) => sum + (p.d.marginPct ?? 0) * weight(p), 0) / total).toFixed(1)}%`;
+      }
     }
     if (!totals) return null;
     if (index === 0) return formatCurrency(Math.round(totals.revenue));
@@ -656,8 +684,9 @@ const Page: React.FC = () => {
       trend: live !== null ? trendFor(index) : [],
       caption:
         live !== null && totals
-          ? [2, 4, 5].includes(index) && selectedLive.length > 1
-            ? "Vehicles Division only"
+          ? [2, 4, 5].includes(index) &&
+            detailInScope.length < selectedLive.length
+            ? `${detailInScope.map((p) => p.label).join(" + ")} only`
             : totals.range
           : "Not provided by any API yet",
     };
@@ -672,6 +701,10 @@ const Page: React.FC = () => {
       orders: live
         ? (live.data.completedOrders ?? 0).toLocaleString("en-PH")
         : NO_DATA,
+      units:
+        live?.data.unitsSold !== undefined
+          ? live.data.unitsSold.toLocaleString("en-PH")
+          : NO_DATA,
       revenue: live
         ? formatCurrency(Math.round(live.data.grossSales ?? 0))
         : NO_DATA,
@@ -724,6 +757,16 @@ const Page: React.FC = () => {
         item.organization === organization) &&
       matchesQuery(item.id, item.customer, item.organization, item.status),
   );
+  const applianceLatestOrder = divisions.applianceDetail?.orders[0]?.date;
+  const ordersCutoffNote =
+    applianceLatestOrder &&
+    applianceSummary?.end &&
+    applianceLatestOrder < applianceSummary.end
+      ? `Appliances orders listed only up to ${applianceLatestOrder}; the summary covers through ${applianceSummary.end}.`
+      : "";
+  const cancelledOrders = visibleOrders.filter(
+    (item) => item.status === "Cancelled",
+  ).length;
   const visibleInventory = inventory.filter(
     (item) =>
       (organization === "All Organizations" ||
@@ -886,7 +929,7 @@ const Page: React.FC = () => {
     Overview: `Here's what's happening across ${organization === "All Organizations" ? "SZKC Industry" : organization} today.`,
     Organizations:
       "Manage organization workspaces and review their performance.",
-    "Sales & Orders": "Review mock orders across every organization.",
+    "Sales & Orders": "Review recent orders across every organization.",
     Inventory: "Monitor stock levels and replenishment needs.",
     Customers: "Review customer accounts and purchasing activity.",
     "Staff & Roles":
@@ -1155,7 +1198,7 @@ const Page: React.FC = () => {
                 aria-label="Toggle dark mode"
                 onClick={(event) => {
                   event.stopPropagation();
-                  setTheme((theme) => theme === "light" ? "dark" : "light");
+                  setTheme((theme) => (theme === "light" ? "dark" : "light"));
                 }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-sm hover:bg-accent"
               >
@@ -1385,6 +1428,7 @@ const Page: React.FC = () => {
                           "Org ID",
                           "Users",
                           "Orders",
+                          "Units sold",
                           "Revenue",
                           "Status",
                           "",
@@ -1404,6 +1448,7 @@ const Page: React.FC = () => {
                           </td>
                           <td className="px-4 py-3">{item.users}</td>
                           <td className="px-4 py-3">{item.orders}</td>
+                          <td className="px-4 py-3">{item.units}</td>
                           <td className="px-4 py-3 font-medium">
                             {item.revenue}
                           </td>
@@ -1438,10 +1483,29 @@ const Page: React.FC = () => {
               (visibleOrders.length ? (
                 <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
                   <div className="border-b border-border p-4 sm:p-5">
-                    <h2 className="text-sm font-semibold">Sales & Orders</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Recent mock orders across the selected organization.
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-sm font-semibold">
+                          Sales & Orders
+                        </h2>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Recent orders across the selected organization.
+                        </p>
+                        {ordersCutoffNote && (
+                          <p className="mt-1 text-[10px] text-chart-3">
+                            {ordersCutoffNote}
+                          </p>
+                        )}
+                      </div>
+                      <span className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">
+                        {cancelledOrders} cancelled of {visibleOrders.length} (
+                        {(
+                          (cancelledOrders / visibleOrders.length) *
+                          100
+                        ).toFixed(1)}
+                        %)
+                      </span>
+                    </div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[720px] text-left text-xs">
@@ -1506,8 +1570,17 @@ const Page: React.FC = () => {
                     Appliances · top products by sales
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Live from the Appliances sales summary. Individual orders
-                    are not provided yet.
+                    Live from the Appliances sales summary
+                    {applianceSummary?.branchId
+                      ? ` · ${applianceSummary.branchId}`
+                      : ""}
+                    {applianceSummary?.currency
+                      ? ` · ${applianceSummary.currency}`
+                      : ""}
+                    {applianceSummary?.unitsSold !== undefined
+                      ? ` · ${applianceSummary.unitsSold.toLocaleString("en-PH")} units sold`
+                      : ""}
+                    .
                   </p>
                 </div>
                 <div className="overflow-x-auto">
@@ -1648,7 +1721,7 @@ const Page: React.FC = () => {
                             "Organization",
                             "Orders",
                             "Lifetime value",
-                            "Status",
+                            "Status / last order",
                           ].map((label) => (
                             <th key={label} className="px-4 py-3 font-medium">
                               {label}
@@ -1659,7 +1732,7 @@ const Page: React.FC = () => {
                       <tbody>
                         {visibleCustomers.map((item) => (
                           <tr
-                            key={item.name}
+                            key={`${item.organization}-${item.email}`}
                             className="border-t border-border"
                           >
                             <td className="px-4 py-3">

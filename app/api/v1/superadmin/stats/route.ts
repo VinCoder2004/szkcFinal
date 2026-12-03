@@ -51,6 +51,60 @@ async function loadVehicle() {
 const peso = (n: number) => `₱${Math.round(n).toLocaleString("en-PH")}`;
 const day = (v: unknown) => (v ? String(v).slice(0, 10) : "—");
 
+const APPLIANCE_ORG = "Appliances Division";
+const DETAIL_KEYS = new Set(["orders", "customers", "activities", "inventory"]);
+
+const summarize = (raw: any) =>
+  raw
+    ? Object.fromEntries(
+        Object.entries(raw).filter(([k]) => !DETAIL_KEYS.has(k)),
+      )
+    : null;
+
+function applianceDetail(raw: any) {
+  if (!raw) return null;
+  const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  return {
+    orders: list(raw.orders)
+      .slice(0, 200)
+      .map((o) => ({
+        id: String(o.id),
+        customer: String(o.customer ?? "—"),
+        organization: APPLIANCE_ORG,
+        date: day(o.date),
+        amount: peso(Number(o.amount || 0)),
+        status: String(o.status ?? "Pending"),
+      })),
+    inventory: [],
+    customers: list(raw.customers)
+      .slice()
+      .sort((a, b) =>
+        String(b.lastOrderDate).localeCompare(String(a.lastOrderDate)),
+      )
+      .slice(0, 200)
+      .map((c) => ({
+        name: String(c.name ?? "—"),
+        email: String(c.email ?? "—"),
+        organization: APPLIANCE_ORG,
+        orders: Number(c.orders || 0),
+        lifetimeValue: peso(Number(c.lifetimeValue || 0)),
+        status: day(c.lastOrderDate),
+      })),
+    activities: list(raw.activities)
+      .slice(0, 100)
+      .map((a) => ({
+        action: String(a.action ?? ""),
+        user: String(a.user ?? "System"),
+        target: String(a.target ?? ""),
+        time: day(a.date),
+        type: "Sales",
+      })),
+    activeCustomers: Number(raw.activeCustomers || 0),
+    lowStock: Number(raw.lowStock || 0),
+    marginPct: typeof raw.marginPct === "number" ? raw.marginPct : null,
+  };
+}
+
 async function loadVehicleDetail() {
   if (
     !https(process.env.SUPABASE_URL) ||
@@ -197,10 +251,11 @@ export async function GET(req: NextRequest) {
       loadAdmins(),
     ]);
   return NextResponse.json({
-    appliance,
+    appliance: summarize(appliance),
     vehicle,
     musical,
     vehicleDetail,
+    applianceDetail: applianceDetail(appliance),
     admins,
   });
 }
