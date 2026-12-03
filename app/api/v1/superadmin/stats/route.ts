@@ -99,7 +99,7 @@ async function loadVehicleDetail() {
   }
 
   const lowItems = products.filter(
-    (p) => Number(p.stock) <= Number(p.low_stock_at ?? 0),
+    (p) => Number(p.stock) < Number(p.low_stock_at ?? 0),
   );
   const customerRows = customers.map((c) => {
     const st = perCustomer.get(String(c.id)) ?? { n: 0, ltv: 0, last: 0 };

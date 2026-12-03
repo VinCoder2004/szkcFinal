@@ -70,6 +70,7 @@ import {
   TODAY,
   type Customer,
   type Order,
+  journeySteps,
 } from "./helpers";
 import { useVehicleData } from "./use-vehicle-data";
 
@@ -206,16 +207,16 @@ function Dashboard() {
   );
   const customers: Customer[] = useMemo(() => {
     const stats = new Map<string, any>(
-      data.customerStats.map((c) => [String(c.name), c]),
+      data.customerStats.map((c) => [String(c.id), c]),
     );
     const seen = new Map<string, Customer>();
     orders.forEach((o) => {
       if (seen.has(o.customerId)) return;
-      const s = stats.get(o.customer);
+      const s = stats.get(o.customerId);
       seen.set(o.customerId, {
         id: o.customerId,
         name: o.customer,
-        contact: s?.phone ?? "—",
+        contact: [s?.email, s?.phone].filter(Boolean).join(" · ") || "—",
         city: s?.city ?? o.city,
         segment: s?.segment ?? "New",
       });
@@ -452,6 +453,7 @@ function Dashboard() {
         <span className="customer-cell">
           <Avatar name={o.customer} />
           {o.customer}
+          {o.channel === "Online" && <span className="online-tag">Online</span>}
         </span>
       ),
     },
@@ -2331,6 +2333,32 @@ function Dashboard() {
                 <span>Sales representative</span>
                 <strong>{drawer.staff}</strong>
               </p>
+              {drawer.channel === "Online" && (
+                <>
+                  <p>
+                    <span>Channel</span>
+                    <strong>Online reservation</strong>
+                  </p>
+                  <p>
+                    <span>Email</span>
+                    <strong>{drawer.email}</strong>
+                  </p>
+                  <p>
+                    <span>Phone</span>
+                    <strong>{drawer.phone}</strong>
+                  </p>
+                  <p>
+                    <span>Reserved unit</span>
+                    <strong>{drawer.unitId}</strong>
+                  </p>
+                  {drawer.notes && (
+                    <p>
+                      <span>Customer note</span>
+                      <strong>{drawer.notes}</strong>
+                    </p>
+                  )}
+                </>
+              )}
               <p>
                 <span>Organization</span>
                 <strong>Vehicle Store</strong>
@@ -2348,37 +2376,23 @@ function Dashboard() {
                 ))}
               </select>
             </Field>
+            {drawer.channel === "Online" && (
+              <p className="status-hint">
+                Pending: reserved online, waiting for the customer to visit. Approved: visit and
+                deal confirmed. Delivered: paid and handed over, so the vehicle becomes Sold.
+                Cancelled releases the vehicle back to stock.
+              </p>
+            )}
             <h3>Order journey</h3>
             <div className="order-journey">
-              {[
-                "Order placed",
-                "Test drive completed",
-                drawer.payment === "Financed"
-                  ? "Financing reviewed"
-                  : "Cash payment confirmed",
-                drawer.status === "Delivered"
-                  ? "Vehicle delivered"
-                  : drawer.status === "Cancelled"
-                    ? "Order cancelled"
-                    : "Awaiting delivery",
-              ].map((label, i) => (
-                <div key={label}>
-                  <span
-                    className={
-                      i < 3 || drawer.status === "Delivered" ? "complete" : ""
-                    }
-                  >
+              {journeySteps(drawer).map((step) => (
+                <div key={step.label}>
+                  <span className={step.done ? "complete" : ""}>
                     <Check size={13} />
                   </span>
                   <p>
-                    {label}
-                    <small>
-                      {i === 0
-                        ? drawer.date
-                        : i === 3
-                          ? drawer.status
-                          : "Completed"}
-                    </small>
+                    {step.label}
+                    <small>{step.note}</small>
                   </p>
                 </div>
               ))}
