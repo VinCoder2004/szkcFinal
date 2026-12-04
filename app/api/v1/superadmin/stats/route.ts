@@ -256,7 +256,17 @@ export async function GET(req: NextRequest) {
     appliance: summarize(appliance),
     vehicle,
     musical: musical ? musicalSummary : null,
-    musicalDetail: musical ? musicalDetail : null,
+    musicalDetail: musical
+      ? {
+          ...musicalDetail,
+          activeCustomers: Number(musicalSummary.activeCustomers || 0),
+          lowStock: Number(musicalSummary.lowStockAlerts || 0),
+          marginPct:
+            typeof musicalSummary.grossProfitMargin === "number"
+              ? musicalSummary.grossProfitMargin
+              : null,
+        }
+      : null,
     vehicleDetail,
     applianceDetail: applianceDetail(appliance),
     admins,
