@@ -12,11 +12,12 @@ const SOURCES = {
   musical: https(process.env.MUSICAL_API_URL),
 };
 
-async function load(url?: string) {
+async function load(url?: string, token?: string) {
   if (!url) return null;
   try {
     const res = await fetch(url, {
       cache: "no-store",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       signal: AbortSignal.timeout(8000),
     });
     return res.ok ? await res.json() : null;
@@ -246,14 +247,16 @@ export async function GET(req: NextRequest) {
     await Promise.all([
       load(SOURCES.appliance),
       loadVehicle(),
-      load(SOURCES.musical),
+      load(SOURCES.musical, process.env.MUSICAL_API_TOKEN),
       loadVehicleDetail(),
       loadAdmins(),
     ]);
+  const { detail: musicalDetail, ...musicalSummary } = musical ?? {};
   return NextResponse.json({
     appliance: summarize(appliance),
     vehicle,
-    musical,
+    musical: musical ? musicalSummary : null,
+    musicalDetail: musical ? musicalDetail : null,
     vehicleDetail,
     applianceDetail: applianceDetail(appliance),
     admins,

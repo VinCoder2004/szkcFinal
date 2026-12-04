@@ -472,6 +472,7 @@ const Page: React.FC = () => {
     Partial<Record<DivisionKey, Summary | null>> & {
       vehicleDetail?: DivisionDetail | null;
       applianceDetail?: DivisionDetail | null;
+      musicalDetail?: DivisionDetail | null;
       admins?: StaffMember[];
     }
   >({});
@@ -503,6 +504,7 @@ const Page: React.FC = () => {
     [
       ["vehicle", divisions.vehicleDetail],
       ["appliance", divisions.applianceDetail],
+      ["musical", divisions.musicalDetail],
     ] as const
   ).flatMap(([key, d]) => (d ? [{ key, ...divisionMeta[key], d }] : []));
   const byRecent = <T,>(rows: T[], pick: (row: T) => string) =>
