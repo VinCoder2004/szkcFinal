@@ -601,7 +601,7 @@ const Page: React.FC = () => {
     monthlyLive.length > 0 && missingMonthly.length > 0
       ? `Monthly data not available yet for: ${missingMonthly.join(", ")}`
       : "";
-  // Sparklines only when every selected division has monthly data, so the trend matches the number shown.
+
   const trendReady = isDataExist && missingMonthly.length === 0;
   const monthlySum = (pick: (row: MonthlyRow) => number) =>
     monthKeys.map((month) =>
