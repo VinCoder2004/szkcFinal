@@ -15,6 +15,18 @@ import {
   YAxis,
 } from "recharts";
 import { useTheme } from "next-themes";
+import {
+  PERIODS,
+  bucketsFor,
+  percentChange,
+  prettyDay,
+  sumRange,
+  windowFor,
+  type DailySeries,
+  type DivisionSeries,
+  type PeriodName,
+  type Sum,
+} from "@/lib/period";
 
 type DashboardSection =
   | "Overview"
@@ -33,7 +45,6 @@ type OrganizationName =
   | "Appliances Division"
   | "Instruments Division"
   | "Vehicles Division";
-type PeriodName = "YTD" | "This quarter" | "Last 30 days" | "This month";
 type Department =
   | "Operations"
   | "Sales"
@@ -132,12 +143,7 @@ const organizationOptions: OrganizationName[] = [
   "Instruments Division",
   "Vehicles Division",
 ];
-const periodOptions: PeriodName[] = [
-  "YTD",
-  "This quarter",
-  "Last 30 days",
-  "This month",
-];
+const periodOptions: PeriodName[] = PERIODS;
 const departments: Department[] = [
   "Operations",
   "Sales",
@@ -287,6 +293,13 @@ const NoData: React.FC<{ title: string; note: string }> = ({ title, note }) => (
   </section>
 );
 
+const Skeleton: React.FC<{ className?: string }> = ({ className = "" }) => (
+  <div
+    aria-hidden="true"
+    className={`animate-pulse rounded-xl border border-border bg-muted/60 ${className}`}
+  />
+);
+
 const MetricCard: React.FC<{ metric: Metric }> = ({ metric }) => (
   <article className="min-w-0 rounded-xl border border-border bg-card p-3 shadow-sm sm:p-4">
     <div className="flex items-start justify-between gap-2">
@@ -307,6 +320,17 @@ const MetricCard: React.FC<{ metric: Metric }> = ({ metric }) => (
     >
       {metric.value}
     </p>
+    {metric.change && (
+      <p
+        className={`mt-0.5 text-[10px] font-medium ${metric.positive ? "text-chart-2" : "text-destructive"}`}
+      >
+        {metric.positive ? "▲" : "▼"} {metric.change.replace(/^[+−]/, "")}
+        <span className="font-normal text-muted-foreground">
+          {" "}
+          vs previous period
+        </span>
+      </p>
+    )}
     {metric.trend.length > 1 && (
       <div className="mt-2 h-8 w-full" aria-hidden="true">
         <ResponsiveContainer width="100%" height="100%">
@@ -328,7 +352,12 @@ const MetricCard: React.FC<{ metric: Metric }> = ({ metric }) => (
   </article>
 );
 
-type ChartSeries = { key: string; label: string; color: string };
+type ChartSeries = {
+  key: string;
+  label: string;
+  color: string;
+  partial?: boolean;
+};
 type MonthlyChartRow = Record<string, string | number | undefined>;
 
 const RevenueChart: React.FC<{
@@ -374,11 +403,13 @@ const RevenueChart: React.FC<{
           <YAxis
             axisLine={false}
             tickLine={false}
-            tickFormatter={(value: number) => `₱${Math.round(value)}M`}
+            tickFormatter={(value: number) =>
+              `₱${value >= 10 ? Math.round(value) : Number(value.toFixed(1))}M`
+            }
             tick={{ fill: "var(--muted-foreground)", fontSize: 9 }}
           />
           {byMonth ? (
-            series.map((item) => (
+            series.flatMap((item) => [
               <Area
                 key={item.key}
                 type="monotone"
@@ -387,8 +418,23 @@ const RevenueChart: React.FC<{
                 strokeWidth={1.8}
                 fill={`url(#${item.key}Fill)`}
                 connectNulls
-              />
-            ))
+              />,
+              ...(item.partial
+                ? [
+                    <Area
+                      key={`${item.key}__mtd`}
+                      type="monotone"
+                      dataKey={`${item.key}__mtd`}
+                      stroke={item.color}
+                      strokeWidth={1.8}
+                      strokeDasharray="4 3"
+                      fill="none"
+                      connectNulls
+                      legendType="none"
+                    />,
+                  ]
+                : []),
+            ])
           ) : (
             <Area
               type="monotone"
@@ -410,7 +456,8 @@ const Graph: React.FC<{
   monthly: MonthlyChartRow[];
   series: ChartSeries[];
   note: string;
-}> = ({ data, monthly, series, note }) => (
+  subtitle?: string;
+}> = ({ data, monthly, series, note, subtitle = "Monthly gross sales" }) => (
   <article className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
     <div className="mb-3">
       <h2 className="text-sm font-semibold">
@@ -418,7 +465,7 @@ const Graph: React.FC<{
       </h2>
       <p className="mt-1 text-[10px] text-muted-foreground">
         {monthly.length > 0
-          ? "Monthly gross sales (₱M)"
+          ? `${subtitle} (₱M)`
           : "Gross sales (₱M) from live division data"}
       </p>
     </div>
@@ -452,7 +499,7 @@ const Graph: React.FC<{
 const Page: React.FC = () => {
   const [organization, setOrganization] =
     useState<OrganizationName>("All Organizations");
-  const [period, setPeriod] = useState<PeriodName>("YTD");
+  const [period, setPeriod] = useState<PeriodName>("All time");
   const [activeSection, setActiveSection] =
     useState<DashboardSection>("Overview");
   const [search, setSearch] = useState("");
@@ -473,9 +520,14 @@ const Page: React.FC = () => {
       vehicleDetail?: DivisionDetail | null;
       applianceDetail?: DivisionDetail | null;
       musicalDetail?: DivisionDetail | null;
+      daily?: Partial<Record<DivisionKey, DailySeries | null>>;
+      today?: string;
       admins?: StaffMember[];
     }
   >({});
+  const [loading, setLoading] = useState(true);
+  // Placeholder only; replaced with the real date after mount (see effect below).
+  const [fallbackToday, setFallbackToday] = useState("1970-01-01");
   const [staff, setStaff] = useState<StaffMember[]>(initialStaff);
   const [departmentFilter, setDepartmentFilter] = useState<
     "All departments" | Department
@@ -491,10 +543,14 @@ const Page: React.FC = () => {
   });
 
   useEffect(() => {
+    setFallbackToday(
+      new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10),
+    );
     fetch("/api/v1/superadmin/stats")
       .then((res) => res.json())
       .then(setDivisions)
-      .catch(() => setDivisions({}));
+      .catch(() => setDivisions({}))
+      .finally(() => setLoading(false));
     fetch("/api/v1/auth/me")
       .then((res) => res.json())
       .then((data) => data.success && setMe(data))
@@ -567,33 +623,72 @@ const Page: React.FC = () => {
     .sort((a, b) => b.grossSales - a.grossSales)
     .slice(0, 15);
   const monthlyLive = selectedLive.filter((item) => item.data.monthly?.length);
-  const monthKeys = Array.from(
-    new Set(
-      monthlyLive.flatMap((item) =>
-        (item.data.monthly ?? []).map((row) => row.month),
-      ),
-    ),
-  ).sort();
-  const monthlyData: MonthlyChartRow[] = monthKeys.map((month) => ({
-    month: new Date(`${month}-01T00:00:00`).toLocaleString("en", {
-      month: "short",
-      year: "2-digit",
-    }),
-    ...Object.fromEntries(
-      monthlyLive.map((item) => {
-        const row = item.data.monthly?.find((entry) => entry.month === month);
-        return [
-          item.key,
-          row ? Number((row.grossSales / 1_000_000).toFixed(2)) : undefined,
-        ];
-      }),
-    ),
-  }));
+  const today = divisions.today ?? fallbackToday;
+  const seriesOf = (item: (typeof liveList)[number]): DivisionSeries => ({
+    monthly: item.data.monthly ?? [],
+    daily: divisions.daily?.[item.key] ?? null,
+  });
+  const firstMonthOf = (item: (typeof liveList)[number]) =>
+    (item.data.monthly ?? []).map((row) => row.month).sort()[0] ?? "";
+  const earliestMonth = monthlyLive.map(firstMonthOf).sort()[0];
+  const win = windowFor(
+    period,
+    today,
+    earliestMonth ? `${earliestMonth}-01` : today,
+  );
+  const periodReady =
+    isDataExist && selectedLive.every((item) => item.data.monthly?.length);
+  const sumFor = (items: typeof selectedLive, a: string, b: string): Sum =>
+    items.reduce<Sum>(
+      (acc, item) => {
+        const r = sumRange(seriesOf(item), a, b);
+        return {
+          sales: acc.sales + r.sales,
+          orders: acc.orders + r.orders,
+          approx: acc.approx || r.approx,
+        };
+      },
+      { sales: 0, orders: 0, approx: false },
+    );
+  const cur = sumFor(selectedLive, win.start, win.end);
+  const prev =
+    win.prevStart && win.prevEnd
+      ? sumFor(selectedLive, win.prevStart, win.prevEnd)
+      : null;
+  const { buckets, daily: dayMode, partialLast } = bucketsFor(win, today);
+  const monthlyData: MonthlyChartRow[] = monthlyLive.length
+    ? buckets.map((bucket) => ({
+        month: bucket.label,
+        ...Object.fromEntries(
+          monthlyLive.map((item) => [
+            item.key,
+            bucket.b.slice(0, 7) < firstMonthOf(item)
+              ? undefined
+              : Number(
+                  (
+                    sumRange(seriesOf(item), bucket.a, bucket.b).sales /
+                    1_000_000
+                  ).toFixed(3),
+                ),
+          ]),
+        ),
+      }))
+    : [];
+  if (partialLast && monthlyData.length > 1) {
+    const n = monthlyData.length;
+    for (const item of monthlyLive) {
+      monthlyData[n - 2][`${item.key}__mtd`] = monthlyData[n - 2][item.key];
+      monthlyData[n - 1][`${item.key}__mtd`] = monthlyData[n - 1][item.key];
+      monthlyData[n - 1][item.key] = undefined;
+    }
+  }
   const chartSeries: ChartSeries[] = monthlyLive.map((item) => ({
     key: item.key,
     label: item.label,
     color: item.color,
+    partial: partialLast,
   }));
+  const chartSubtitle = `${dayMode ? "Daily" : "Monthly"} gross sales · ${prettyDay(win.start)} – ${prettyDay(win.end)}${partialLast ? " · dotted = month to date" : ""}`;
   const missingMonthly = selectedLive
     .filter((item) => !item.data.monthly?.length)
     .map((item) => item.label);
@@ -602,49 +697,49 @@ const Page: React.FC = () => {
       ? `Monthly data not available yet for: ${missingMonthly.join(", ")}`
       : "";
 
-  const trendReady = isDataExist && missingMonthly.length === 0;
-  const monthlySum = (pick: (row: MonthlyRow) => number) =>
-    monthKeys.map((month) =>
-      selectedLive.reduce(
-        (sum, item) =>
-          sum +
-          pick(
-            item.data.monthly?.find((row) => row.month === month) ?? {
-              month,
-              grossSales: 0,
-              orders: 0,
-            },
-          ),
-        0,
-      ),
-    );
+  const bucketTotals = periodReady
+    ? buckets.map((bucket) => sumFor(selectedLive, bucket.a, bucket.b))
+    : [];
   const trendFor = (index: number): number[] => {
-    if (!trendReady) return [];
-    if (index === 0) return monthlySum((row) => row.grossSales);
-    if (index === 1) return monthlySum((row) => row.orders);
-    if (index === 3) {
-      const gross = monthlySum((row) => row.grossSales);
-      const orders = monthlySum((row) => row.orders);
-      return gross.map((value, i) => (orders[i] > 0 ? value / orders[i] : 0));
-    }
+    if (!periodReady) return [];
+    if (index === 0) return bucketTotals.map((t) => t.sales);
+    if (index === 1) return bucketTotals.map((t) => t.orders);
+    if (index === 3)
+      return bucketTotals.map((t) => (t.orders > 0 ? t.sales / t.orders : 0));
     return [];
   };
+  const rangeText = `${prettyDay(win.start)} – ${prettyDay(win.end)}${cur.approx ? " · approx." : ""}`;
   const totals = isDataExist
-    ? {
-        revenue: selectedLive.reduce(
-          (sum, item) => sum + (item.data.grossSales ?? 0),
-          0,
-        ),
-        orders: selectedLive.reduce(
-          (sum, item) => sum + (item.data.completedOrders ?? 0),
-          0,
-        ),
-        range:
-          selectedLive.length === 1
-            ? `${selectedLive[0].data.start ?? ""} to ${selectedLive[0].data.end ?? ""}`
-            : `${selectedLive.length} live divisions`,
-      }
+    ? periodReady
+      ? {
+          revenue: cur.sales,
+          orders: Math.round(cur.orders),
+          range: rangeText,
+        }
+      : {
+          revenue: selectedLive.reduce(
+            (sum, item) => sum + (item.data.grossSales ?? 0),
+            0,
+          ),
+          orders: selectedLive.reduce(
+            (sum, item) => sum + (item.data.completedOrders ?? 0),
+            0,
+          ),
+          range:
+            selectedLive.length === 1
+              ? `${selectedLive[0].data.start ?? ""} to ${selectedLive[0].data.end ?? ""}`
+              : `${selectedLive.length} live divisions`,
+        }
     : null;
+  const curAov = cur.orders > 0 ? cur.sales / cur.orders : 0;
+  const prevAov = prev && prev.orders > 0 ? prev.sales / prev.orders : null;
+  const changeFor = (index: number): string => {
+    if (!periodReady || !prev) return "";
+    if (index === 0) return percentChange(cur.sales, prev.sales);
+    if (index === 1) return percentChange(cur.orders, prev.orders);
+    if (index === 3) return percentChange(curAov, prevAov);
+    return "";
+  };
   const detailInScope = detailParts.filter(
     (p) => organization === "All Organizations" || p.name === organization,
   );
@@ -676,19 +771,19 @@ const Page: React.FC = () => {
   };
   const metrics: Metric[] = metricDefinitions.map((definition, index) => {
     const live = liveValue(index);
+    const change = changeFor(index);
     return {
       ...definition,
       value: live ?? NO_DATA,
-      change: "",
-      positive: true,
+      change,
+      positive: !change.startsWith("−"),
       data: definition.values,
       hasData: live !== null,
       trend: live !== null ? trendFor(index) : [],
       caption:
         live !== null && totals
-          ? [2, 4, 5].includes(index) &&
-            detailInScope.length < selectedLive.length
-            ? `${detailInScope.map((p) => p.label).join(" + ")} only`
+          ? [2, 4, 5].includes(index)
+            ? `Current${detailInScope.length < selectedLive.length ? ` · ${detailInScope.map((p) => p.label).join(" + ")} only` : ""}`
             : totals.range
           : "Not provided by any API yet",
     };
@@ -696,19 +791,30 @@ const Page: React.FC = () => {
   const organizations = divisionKeys.map((key) => {
     const meta = divisionMeta[key];
     const live = liveList.find((item) => item.key === key);
+    const orgSum =
+      live && live.data.monthly?.length
+        ? sumRange(seriesOf(live), win.start, win.end)
+        : null;
     return {
       name: meta.name,
       code: meta.code,
       users: "—",
       orders: live
-        ? (live.data.completedOrders ?? 0).toLocaleString("en-PH")
+        ? (orgSum
+            ? Math.round(orgSum.orders)
+            : (live.data.completedOrders ?? 0)
+          ).toLocaleString("en-PH")
         : NO_DATA,
       units:
         live?.data.unitsSold !== undefined
-          ? live.data.unitsSold.toLocaleString("en-PH")
+          ? period === "All time"
+            ? live.data.unitsSold.toLocaleString("en-PH")
+            : "—"
           : NO_DATA,
       revenue: live
-        ? formatCurrency(Math.round(live.data.grossSales ?? 0))
+        ? formatCurrency(
+            Math.round(orgSum ? orgSum.sales : (live.data.grossSales ?? 0)),
+          )
         : NO_DATA,
       status: live ? "Active" : NO_DATA,
     };
@@ -731,15 +837,17 @@ const Page: React.FC = () => {
       ? metrics
       : matchingMetrics;
 
-  const shareTotal = selectedLive.reduce(
-    (sum, item) => sum + (item.data.grossSales ?? 0),
-    0,
+  const shareSums = selectedLive.map((item) =>
+    periodReady
+      ? sumRange(seriesOf(item), win.start, win.end).sales
+      : (item.data.grossSales ?? 0),
   );
-  const liveShare = selectedLive.map((item) => ({
+  const shareTotal = shareSums.reduce((sum, value) => sum + value, 0);
+  const liveShare = selectedLive.map((item, i) => ({
     name: item.label,
     value:
       shareTotal > 0
-        ? Number((((item.data.grossSales ?? 0) / shareTotal) * 100).toFixed(1))
+        ? Number(((shareSums[i] / shareTotal) * 100).toFixed(1))
         : 0,
     color: item.color,
   }));
@@ -1330,23 +1438,31 @@ const Page: React.FC = () => {
                   className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6 xl:gap-3"
                   aria-label="Key performance indicators"
                 >
-                  {visibleMetrics.map((metric) => (
-                    <MetricCard key={metric.label} metric={metric} />
-                  ))}
+                  {loading
+                    ? metricDefinitions.map((definition) => (
+                        <Skeleton key={definition.label} className="h-32" />
+                      ))
+                    : visibleMetrics.map((metric) => (
+                        <MetricCard key={metric.label} metric={metric} />
+                      ))}
                 </section>
                 <section
                   className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-[1.65fr_1fr]"
                   aria-label="Revenue analytics"
                 >
-                  {isDataExist && (
+                  {loading && <Skeleton className="h-80" />}
+                  {!loading && isDataExist && (
                     <Graph
                       data={salesData}
                       monthly={monthlyData}
                       series={chartSeries}
                       note={chartNote}
+                      subtitle={chartSubtitle}
                     />
                   )}
-                  {isDataExist ? (
+                  {loading ? (
+                    <Skeleton className="h-80" />
+                  ) : isDataExist ? (
                     <article className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5">
                       <div>
                         <h2 className="text-sm font-semibold">Revenue share</h2>
@@ -2064,7 +2180,9 @@ const Page: React.FC = () => {
                         {metric.value}
                       </p>
                       <p className="mt-1 text-[10px] text-chart-2">
-                        {metric.change} vs previous period
+                        {metric.change
+                          ? `${metric.change} vs previous period`
+                          : "Current snapshot"}
                       </p>
                     </div>
                   ))}
@@ -2353,7 +2471,9 @@ const Page: React.FC = () => {
                   </p>
                   <p className="mt-1 text-lg font-semibold">{metric.value}</p>
                   <p className="mt-1 text-[10px] text-chart-2">
-                    {metric.change} vs previous period
+                    {metric.change
+                      ? `${metric.change} vs previous period`
+                      : "Current snapshot"}
                   </p>
                 </div>
               ))}

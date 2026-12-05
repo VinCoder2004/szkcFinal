@@ -12,6 +12,8 @@ const SOURCES = {
   musical: https(process.env.MUSICAL_API_URL),
 };
 
+let cache: { at: number; body: unknown } | null = null;
+
 async function load(url?: string, token?: string) {
   if (!url) return null;
   try {
@@ -202,6 +204,113 @@ async function loadVehicleDetail() {
   };
 }
 
+type DailyRow = { day: string; grossSales: number; orders: number };
+type DailySeries = { rows: DailyRow[]; from: string; to: string };
+
+const manilaDay = (value: string | number | Date) =>
+  new Date(new Date(value).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
+const addDays = (day: string, n: number) =>
+  new Date(new Date(`${day}T00:00:00Z`).getTime() + n * 86400000)
+    .toISOString()
+    .slice(0, 10);
+
+function aggregateDaily(items: { day: string; amount: number }[]): DailyRow[] {
+  const map = new Map<string, DailyRow>();
+  for (const { day, amount } of items) {
+    const row = map.get(day) ?? { day, grossSales: 0, orders: 0 };
+    row.grossSales += amount;
+    row.orders += 1;
+    map.set(day, row);
+  }
+  return [...map.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+// Safety net: only trust daily rows when whole recent months add up to the division's monthly rows.
+function reconciles(
+  rows: DailyRow[],
+  monthly: { month: string; grossSales: number }[] | undefined,
+  from: string,
+  to: string,
+) {
+  if (!monthly?.length) return false;
+  const thisMonth = to.slice(0, 7);
+  const checked = monthly
+    .filter((m) => m.month < thisMonth && `${m.month}-01` >= from)
+    .slice(-6);
+  if (!checked.length) return false;
+  return checked.every((m) => {
+    const sum = rows
+      .filter((r) => r.day.startsWith(m.month))
+      .reduce((a, r) => a + r.grossSales, 0);
+    return Math.abs(sum - m.grossSales) <= Math.max(m.grossSales * 0.03, 1);
+  });
+}
+
+async function loadVehicleDaily(vehicle: any): Promise<DailySeries | null> {
+  if (
+    !https(process.env.SUPABASE_URL) ||
+    !process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    !vehicle
+  )
+    return null;
+  const PAGE = 1000;
+  const to = manilaDay(Date.now());
+  const from = addDays(to, -799);
+  const base = `vehicle_orders?select=ordered_at,amount&status=eq.Paid&ordered_at=gte.${from}T00:00:00%2B08:00&order=ordered_at.asc`;
+  try {
+    const first = await sb(base, {
+      headers: { Range: `0-${PAGE - 1}`, Prefer: "count=exact" },
+    });
+    if (!first.ok) return null;
+    const head: any[] = await first.json();
+    const total = Number((first.headers.get("content-range") ?? "").split("/")[1]);
+    const pages = Number.isFinite(total)
+      ? Math.min(Math.ceil(total / PAGE), 40)
+      : 1;
+    const rest = await Promise.all(
+      Array.from({ length: Math.max(pages - 1, 0) }, async (_, i) => {
+        const r = await sb(base, {
+          headers: { Range: `${(i + 1) * PAGE}-${(i + 2) * PAGE - 1}` },
+        });
+        return r.ok ? ((await r.json()) as any[]) : null;
+      }),
+    );
+    if (rest.some((r) => r === null)) return null;
+    const all = head.concat(...(rest as any[][]));
+    const rows = aggregateDaily(
+      all.map((o) => ({
+        day: manilaDay(o.ordered_at),
+        amount: Number(o.amount || 0),
+      })),
+    );
+    return reconciles(rows, vehicle.monthly, from, to)
+      ? { rows, from, to }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function applianceDaily(raw: any): DailySeries | null {
+  const list: any[] = Array.isArray(raw?.orders) ? raw.orders : [];
+  const dates = list.map((o) => String(o.date ?? "").slice(0, 10)).filter(Boolean);
+  if (!dates.length) return null;
+  const newest = dates.reduce((a, b) => (a > b ? a : b));
+  const oldest = dates.reduce((a, b) => (a < b ? a : b));
+  const from = addDays(oldest, 1); // the oldest day in the list may be cut off
+  const rows = aggregateDaily(
+    list
+      .filter((o) => o.status === "Paid" && String(o.date).slice(0, 10) >= from)
+      .map((o) => ({
+        day: String(o.date).slice(0, 10),
+        amount: Number(o.amount || 0),
+      })),
+  );
+  return reconciles(rows, raw.monthly, from, newest)
+    ? { rows, from, to: newest }
+    : null;
+}
+
 const ORG_BY_DEPT: Record<string, string> = {
   vehicle: "Vehicles Division",
   musical: "Instruments Division",
@@ -243,6 +352,8 @@ export async function GET(req: NextRequest) {
       { success: false, message: "Forbidden" },
       { status: 403 },
     );
+  if (!req.nextUrl.searchParams.has("fresh") && cache && Date.now() - cache.at < 60_000)
+    return NextResponse.json(cache.body);
   const [appliance, vehicle, musical, vehicleDetail, admins] =
     await Promise.all([
       load(SOURCES.appliance),
@@ -251,8 +362,18 @@ export async function GET(req: NextRequest) {
       loadVehicleDetail(),
       loadAdmins(),
     ]);
-  const { detail: musicalDetail, ...musicalSummary } = musical ?? {};
-  return NextResponse.json({
+  const vehicleDaily = await loadVehicleDaily(vehicle);
+  const {
+    detail: musicalDetail,
+    daily: musicalDailyRows,
+    ...musicalSummary
+  } = musical ?? {};
+  const today = manilaDay(Date.now());
+  const musicalDaily: DailySeries | null =
+    Array.isArray(musicalDailyRows) && musicalDailyRows.length
+      ? { rows: musicalDailyRows, from: addDays(today, -799), to: today }
+      : null;
+  const body = {
     appliance: summarize(appliance),
     vehicle,
     musical: musical ? musicalSummary : null,
@@ -269,6 +390,19 @@ export async function GET(req: NextRequest) {
       : null,
     vehicleDetail,
     applianceDetail: applianceDetail(appliance),
+    daily: {
+      musical: musicalDaily
+        ? { ...musicalDaily, ok: reconciles(musicalDaily.rows, musicalSummary.monthly, musicalDaily.from, today) }
+        : null,
+      vehicle: vehicleDaily ? { ...vehicleDaily, ok: true } : null,
+      appliance: (() => {
+        const d = applianceDaily(appliance);
+        return d ? { ...d, ok: true } : null;
+      })(),
+    },
+    today,
     admins,
-  });
+  };
+  cache = { at: Date.now(), body };
+  return NextResponse.json(body);
 }
