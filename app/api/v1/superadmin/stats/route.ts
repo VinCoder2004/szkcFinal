@@ -2,7 +2,7 @@ import { getAdmin } from "@/lib/auth";
 import { sb } from "@/lib/vehicle";
 import { connectDB } from "@/lib/connect";
 import adminModel from "@/models/adminSchema";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 
 const https = (url?: string) => (url?.startsWith("https://") ? url : undefined);
 const SOURCES = {
@@ -12,15 +12,20 @@ const SOURCES = {
   musical: https(process.env.MUSICAL_API_URL),
 };
 
+const FRESH_MS = 60_000; // serve as-is
+const STALE_MS = 30 * 60_000; // serve instantly, refresh in the background
 let cache: { at: number; body: unknown } | null = null;
+let inflight: Promise<unknown> | null = null;
+const lastGood: Record<string, unknown> = {};
+let vehicleDailyCache: { at: number; value: DailySeries | null } | null = null;
 
-async function load(url?: string, token?: string) {
+async function load(url?: string, token?: string, timeoutMs = 8000) {
   if (!url) return null;
   try {
     const res = await fetch(url, {
       cache: "no-store",
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     return res.ok ? await res.json() : null;
   } catch {
@@ -246,11 +251,18 @@ function reconciles(
   });
 }
 
-async function loadVehicleDaily(vehicle: any): Promise<DailySeries | null> {
+async function loadVehicleDaily(): Promise<DailySeries | null> {
+  if (vehicleDailyCache && Date.now() - vehicleDailyCache.at < 5 * 60_000)
+    return vehicleDailyCache.value;
+  const value = await fetchVehicleDaily();
+  if (value) vehicleDailyCache = { at: Date.now(), value };
+  return value;
+}
+
+async function fetchVehicleDaily(): Promise<DailySeries | null> {
   if (
     !https(process.env.SUPABASE_URL) ||
-    !process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    !vehicle
+    !process.env.SUPABASE_SERVICE_ROLE_KEY
   )
     return null;
   const PAGE = 1000;
@@ -283,9 +295,7 @@ async function loadVehicleDaily(vehicle: any): Promise<DailySeries | null> {
         amount: Number(o.amount || 0),
       })),
     );
-    return reconciles(rows, vehicle.monthly, from, to)
-      ? { rows, from, to }
-      : null;
+    return { rows, from, to };
   } catch {
     return null;
   }
@@ -340,29 +350,37 @@ async function loadAdmins() {
   }
 }
 
-export async function GET(req: NextRequest) {
-  const admin = await getAdmin(req);
-  if (!admin)
-    return NextResponse.json(
-      { success: false, message: "Unauthorized" },
-      { status: 401 },
-    );
-  if (admin.dept !== "super")
-    return NextResponse.json(
-      { success: false, message: "Forbidden" },
-      { status: 403 },
-    );
-  if (!req.nextUrl.searchParams.has("fresh") && cache && Date.now() - cache.at < 60_000)
-    return NextResponse.json(cache.body);
-  const [appliance, vehicle, musical, vehicleDetail, admins] =
+async function build() {
+  const timings: Record<string, number> = {};
+  const stale: string[] = [];
+  const keep = async <T,>(name: string, work: Promise<T | null>) => {
+    const t0 = Date.now();
+    const value = await work;
+    timings[name] = Date.now() - t0;
+    if (value) {
+      lastGood[name] = value;
+      return value;
+    }
+    if (lastGood[name]) {
+      stale.push(name); // this source failed: show its previous numbers
+      return lastGood[name] as T;
+    }
+    return null;
+  };
+  const [appliance, vehicle, musical, vehicleDetail, vehicleDailyRaw, admins] =
     await Promise.all([
-      load(SOURCES.appliance),
-      loadVehicle(),
-      load(SOURCES.musical, process.env.MUSICAL_API_TOKEN),
-      loadVehicleDetail(),
+      keep("appliance", load(SOURCES.appliance, undefined, lastGood.appliance ? 4000 : 8000)),
+      keep("vehicle", loadVehicle()),
+      keep("musical", load(SOURCES.musical, process.env.MUSICAL_API_TOKEN, lastGood.musical ? 4000 : 8000)),
+      keep("vehicleDetail", loadVehicleDetail()),
+      keep("vehicleDaily", loadVehicleDaily()),
       loadAdmins(),
     ]);
-  const vehicleDaily = await loadVehicleDaily(vehicle);
+  const vehicleDaily =
+    vehicleDailyRaw &&
+    reconciles(vehicleDailyRaw.rows, vehicle?.monthly, vehicleDailyRaw.from, vehicleDailyRaw.to)
+      ? vehicleDailyRaw
+      : null;
   const {
     detail: musicalDetail,
     daily: musicalDailyRows,
@@ -402,7 +420,46 @@ export async function GET(req: NextRequest) {
     },
     today,
     admins,
+    sources: { stale, timings },
   };
-  cache = { at: Date.now(), body };
-  return NextResponse.json(body);
+  return body;
+}
+
+function refresh() {
+  if (!inflight)
+    inflight = build()
+      .then((body) => {
+        cache = { at: Date.now(), body };
+        return body;
+      })
+      .finally(() => {
+        inflight = null;
+      });
+  return inflight;
+}
+
+export async function GET(req: NextRequest) {
+  const admin = await getAdmin(req);
+  if (!admin)
+    return NextResponse.json(
+      { success: false, message: "Unauthorized" },
+      { status: 401 },
+    );
+  if (admin.dept !== "super")
+    return NextResponse.json(
+      { success: false, message: "Forbidden" },
+      { status: 403 },
+    );
+  const force = req.nextUrl.searchParams.has("fresh");
+  if (!force && cache) {
+    const age = Date.now() - cache.at;
+    if (age < FRESH_MS) return NextResponse.json(cache.body);
+    if (age < STALE_MS) {
+      after(() => refresh().catch(() => {}));
+      return NextResponse.json(cache.body, {
+        headers: { "X-Stats-Stale": "1" },
+      });
+    }
+  }
+  return NextResponse.json(await refresh());
 }

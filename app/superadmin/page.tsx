@@ -293,6 +293,8 @@ const NoData: React.FC<{ title: string; note: string }> = ({ title, note }) => (
   </section>
 );
 
+const STATS_CACHE_KEY = "szkc.superadmin.stats.v1";
+
 const Skeleton: React.FC<{ className?: string }> = ({ className = "" }) => (
   <div
     aria-hidden="true"
@@ -526,6 +528,9 @@ const Page: React.FC = () => {
     }
   >({});
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(0);
   // Placeholder only; replaced with the real date after mount (see effect below).
   const [fallbackToday, setFallbackToday] = useState("1970-01-01");
   const [staff, setStaff] = useState<StaffMember[]>(initialStaff);
@@ -546,11 +551,41 @@ const Page: React.FC = () => {
     setFallbackToday(
       new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10),
     );
+    // show the last numbers instantly, then refresh them in the background
+    let hadCache = false;
+    try {
+      const raw = sessionStorage.getItem(STATS_CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw) as { at: number; data: typeof divisions };
+        setDivisions(cached.data);
+        setUpdatedAt(cached.at);
+        setLoading(false);
+        hadCache = true;
+      }
+    } catch {}
+    setRefreshing(true);
     fetch("/api/v1/superadmin/stats")
       .then((res) => res.json())
-      .then(setDivisions)
-      .catch(() => setDivisions({}))
-      .finally(() => setLoading(false));
+      .then((data) => {
+        if (data?.today) {
+          setDivisions(data);
+          setUpdatedAt(Date.now());
+          setNowMs(Date.now());
+          try {
+            sessionStorage.setItem(
+              STATS_CACHE_KEY,
+              JSON.stringify({ at: Date.now(), data }),
+            );
+          } catch {}
+        } else if (!hadCache) setDivisions({});
+      })
+      .catch(() => {
+        if (!hadCache) setDivisions({});
+      })
+      .finally(() => {
+        setLoading(false);
+        setRefreshing(false);
+      });
     fetch("/api/v1/auth/me")
       .then((res) => res.json())
       .then((data) => data.success && setMe(data))
@@ -577,14 +612,26 @@ const Page: React.FC = () => {
   );
   const admins = divisions.admins;
   useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
     if (admins) setStaff(admins);
   }, [admins]);
   const router = useRouter();
   const logout = async () => {
+    try {
+      sessionStorage.removeItem(STATS_CACHE_KEY);
+    } catch {}
     await fetch("/api/v1/auth/logout", { method: "POST" });
     router.replace("/");
     router.refresh();
   };
+  const updatedLabel = (() => {
+    if (!updatedAt) return "";
+    const minutes = nowMs ? Math.floor((nowMs - updatedAt) / 60000) : 0;
+    return minutes < 1 ? "just now" : `${minutes} min ago`;
+  })();
   const displayName = me?.fullName || me?.email || "Admin";
   const firstName = me?.fullName ? me.fullName.split(" ")[0] : displayName;
 
@@ -1429,7 +1476,10 @@ const Page: React.FC = () => {
                 {activeSection === "Overview" ? "Live overview" : activeSection}{" "}
                 · {organization}
               </span>
-              <span>{notice || `Updated just now · ${period}`}</span>
+              <span>
+                {notice ||
+                  `${refreshing ? "Refreshing…" : updatedAt ? `Updated ${updatedLabel}` : "Updated just now"} · ${period}`}
+              </span>
             </div>
 
             {activeSection === "Overview" && (
