@@ -20,7 +20,7 @@ import {
 } from "recharts";
 import { useTheme } from "next-themes";
 import {
-  PERIODS,
+  PERIOD_GROUPS,
   bucketsFor,
   percentChange,
   prettyDay,
@@ -131,7 +131,6 @@ const organizationOptions: OrganizationName[] = [
   "Instruments Division",
   "Vehicles Division",
 ];
-const periodOptions: PeriodName[] = PERIODS;
 const deptOptions: { value: AdminDept; label: string }[] = [
   { value: "none", label: "Unassigned" },
   { value: "vehicle", label: "Vehicles Division" },
@@ -387,6 +386,7 @@ const RevenueChart: React.FC<{
             dataKey={byMonth ? "month" : "name"}
             axisLine={false}
             tickLine={false}
+            minTickGap={24}
             tick={{ fill: "var(--muted-foreground)", fontSize: 9 }}
           />
           <YAxis
@@ -489,6 +489,8 @@ const Page: React.FC = () => {
   const [organization, setOrganization] =
     useState<OrganizationName>("All Organizations");
   const [period, setPeriod] = useState<PeriodName>("All time");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
   const [activeSection, setActiveSection] =
     useState<DashboardSection>("Overview");
   const [search, setSearch] = useState("");
@@ -670,11 +672,21 @@ const Page: React.FC = () => {
   const firstMonthOf = (item: (typeof liveList)[number]) =>
     (item.data.monthly ?? []).map((row) => row.month).sort()[0] ?? "";
   const earliestMonth = monthlyLive.map(firstMonthOf).sort()[0];
-  const win = windowFor(
-    period,
-    today,
-    earliestMonth ? `${earliestMonth}-01` : today,
-  );
+  const earliestDay = earliestMonth ? `${earliestMonth}-01` : today;
+  const win = windowFor(period, today, earliestDay, {
+    from: customFrom,
+    to: customTo,
+  });
+  const periodLabel =
+    period === "Custom range"
+      ? `${prettyDay(win.start)} – ${prettyDay(win.end)}`
+      : period;
+  const pickCustom = (): void => {
+    // start from whatever range is on screen so the dates are never blank
+    if (!customFrom) setCustomFrom(win.start);
+    if (!customTo) setCustomTo(win.end);
+    setPeriod("Custom range");
+  };
   const periodReady =
     isDataExist && selectedLive.every((item) => item.data.monthly?.length);
   const sumFor = (items: typeof selectedLive, a: string, b: string): Sum =>
@@ -1181,7 +1193,7 @@ const Page: React.FC = () => {
         value,
         change,
         organization,
-        period,
+        period: periodLabel,
       })),
     );
   };
@@ -1192,6 +1204,19 @@ const Page: React.FC = () => {
     setSearchOpen(false);
     setNotice("");
   };
+
+  useEffect(() => {
+    if (!periodOpen && !organizationOpen && !notificationsOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPeriodOpen(false);
+        setOrganizationOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [periodOpen, organizationOpen, notificationsOpen]);
 
   const closeMenus = (): void => {
     setOrganizationOpen(false);
@@ -1404,24 +1429,93 @@ const Page: React.FC = () => {
                   className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:bg-accent"
                 >
                   <span aria-hidden="true">▦</span>
-                  <span>{period}</span>
+                  <span>{periodLabel}</span>
                   <span className="text-muted-foreground">⌄</span>
                 </button>
                 {periodOpen && (
-                  <div className="absolute right-0 top-11 z-40 w-40 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-                    {periodOptions.map((item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => {
-                          setPeriod(item);
-                          setPeriodOpen(false);
-                        }}
-                        className={`w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-accent ${period === item ? "bg-accent font-semibold" : ""}`}
-                      >
-                        {item}
-                      </button>
+                  <div
+                    role="listbox"
+                    aria-label="Date range"
+                    className="absolute right-0 top-11 z-40 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+                  >
+                    {PERIOD_GROUPS.map((group) => (
+                      <div key={group.label} className="py-1 first:pt-0.5 last:pb-0.5">
+                        <p className="px-3 pb-1 pt-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                          {group.label}
+                        </p>
+                        {group.items.map((item) => {
+                          const w = windowFor(item, today, earliestDay);
+                          const active = period === item;
+                          return (
+                            <button
+                              key={item}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              onClick={() => {
+                                setPeriod(item);
+                                setPeriodOpen(false);
+                              }}
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-1.5 text-left hover:bg-accent ${active ? "bg-accent" : ""}`}
+                            >
+                              <span className="min-w-0">
+                                <span className={`block text-xs ${active ? "font-semibold" : ""}`}>
+                                  {item}
+                                </span>
+                                <span className="block truncate text-[10px] text-muted-foreground">
+                                  {prettyDay(w.start)} – {prettyDay(w.end)}
+                                </span>
+                              </span>
+                              {active && (
+                                <span aria-hidden="true" className="text-xs text-primary">
+                                  ✓
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     ))}
+                    <div className="mt-1 border-t border-border px-1 pt-2">
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={period === "Custom range"}
+                        onClick={pickCustom}
+                        className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs hover:bg-accent ${period === "Custom range" ? "bg-accent font-semibold" : ""}`}
+                      >
+                        Custom range
+                        {period === "Custom range" && (
+                          <span aria-hidden="true" className="text-primary">✓</span>
+                        )}
+                      </button>
+                      {period === "Custom range" && (
+                        <div className="grid grid-cols-2 gap-2 px-2 pb-2 pt-1">
+                          <label className="text-[10px] text-muted-foreground">
+                            From
+                            <input
+                              type="date"
+                              value={customFrom}
+                              min={earliestDay}
+                              max={customTo || today}
+                              onChange={(e) => setCustomFrom(e.target.value)}
+                              className="mt-0.5 w-full rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+                            />
+                          </label>
+                          <label className="text-[10px] text-muted-foreground">
+                            To
+                            <input
+                              type="date"
+                              value={customTo}
+                              min={customFrom || earliestDay}
+                              max={today}
+                              onChange={(e) => setCustomTo(e.target.value)}
+                              className="mt-0.5 w-full rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1549,17 +1643,46 @@ const Page: React.FC = () => {
               <select
                 aria-label="Select date range"
                 value={period}
-                onChange={(event) =>
-                  setPeriod(event.target.value as PeriodName)
-                }
+                onChange={(event) => {
+                  const next = event.target.value as PeriodName;
+                  if (next === "Custom range") pickCustom();
+                  else setPeriod(next);
+                }}
                 className="rounded-md border border-border bg-card px-2 py-1.5 text-[11px] text-foreground"
               >
-                {periodOptions.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
+                {PERIOD_GROUPS.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.items.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
+                <option value="Custom range">Custom range</option>
               </select>
+              {period === "Custom range" && (
+                <>
+                  <input
+                    type="date"
+                    aria-label="From date"
+                    value={customFrom}
+                    min={earliestDay}
+                    max={customTo || today}
+                    onChange={(e) => setCustomFrom(e.target.value)}
+                    className="rounded-md border border-border bg-card px-2 py-1.5 text-[11px] text-foreground"
+                  />
+                  <input
+                    type="date"
+                    aria-label="To date"
+                    value={customTo}
+                    min={customFrom || earliestDay}
+                    max={today}
+                    onChange={(e) => setCustomTo(e.target.value)}
+                    className="rounded-md border border-border bg-card px-2 py-1.5 text-[11px] text-foreground"
+                  />
+                </>
+              )}
             </div>
           </header>
 
@@ -1608,7 +1731,7 @@ const Page: React.FC = () => {
               </span>
               <span>
                 {notice ||
-                  `${refreshing ? "Refreshing…" : updatedAt ? `Updated ${updatedLabel}` : "Updated just now"} · ${period}`}
+                  `${refreshing ? "Refreshing…" : updatedAt ? `Updated ${updatedLabel}` : "Updated just now"} · ${periodLabel}`}
               </span>
             </div>
 
@@ -2471,7 +2594,7 @@ const Page: React.FC = () => {
                   Executive report preview
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {organization} · {period}
+                  {organization} · {periodLabel}
                 </p>
               </div>
               <button
