@@ -5,10 +5,11 @@ export type PeriodName =
   | "This week"
   | "This quarter"
   | "YTD"
-  | "Last 12 months"
+  | "Last 1 year"
   | "Last 3 years"
   | "Last 5 years"
-  | "All time";
+  | "All time"
+  | "Custom range";
 
 export const PERIODS: PeriodName[] = [
   "Last 7 days",
@@ -17,7 +18,7 @@ export const PERIODS: PeriodName[] = [
   "This month",
   "This quarter",
   "YTD",
-  "Last 12 months",
+  "Last 1 year",
   "Last 3 years",
   "Last 5 years",
   "All time",
@@ -27,7 +28,7 @@ export const PERIODS: PeriodName[] = [
 export const PERIOD_GROUPS: { label: string; items: PeriodName[] }[] = [
   { label: "Recent", items: ["Last 7 days", "This week", "Last 30 days"] },
   { label: "Calendar", items: ["This month", "This quarter", "YTD"] },
-  { label: "Long range", items: ["Last 12 months", "Last 3 years", "Last 5 years", "All time"] },
+  { label: "Long range", items: ["Last 1 year", "Last 3 years", "Last 5 years", "All time"] },
 ];
 
 export type MonthlyRow = { month: string; grossSales: number; orders: number };
@@ -103,7 +104,7 @@ function rawWindowFor(
       const md = today.slice(5);
       return { start: `${y}-01-01`, end: today, prevStart: `${y - 1}-01-01`, prevEnd: `${y - 1}-${md === "02-29" ? "02-28" : md}` };
     }
-    case "Last 12 months":
+    case "Last 1 year":
       return { start: addDays(today, -364), end: today, prevStart: addDays(today, -729), prevEnd: addDays(today, -365) };
     case "Last 3 years":
       return yearsWindow(3, today);
@@ -130,12 +131,24 @@ function yearsWindow(years: number, today: string): Window {
 
 /** Window for a period. The start is never earlier than the first day we have data for, and the
  *  previous-period comparison is dropped when that period would only be partly covered by data. */
+export type CustomRange = { from: string; to: string };
+
 export function windowFor(
   period: PeriodName,
   today: string,
   earliest: string,
+  custom?: CustomRange,
 ): Window {
-  const win = rawWindowFor(period, today, earliest);
+  let win: Window;
+  if (period === "Custom range") {
+    // end is capped at today; the comparison is the same number of days right before the range
+    const end = minDay(custom?.to || today, today);
+    const start = minDay(custom?.from || addDays(end, -29), end);
+    const len = daysBetween(start, end);
+    win = { start, end, prevStart: addDays(start, -(len + 1)), prevEnd: addDays(start, -1) };
+  } else {
+    win = rawWindowFor(period, today, earliest);
+  }
   if (period === "All time") return win;
   const first = minDay(earliest, today);
   const start = maxDay(win.start, first);
