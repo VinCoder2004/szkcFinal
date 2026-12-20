@@ -6,17 +6,28 @@ export type PeriodName =
   | "This quarter"
   | "YTD"
   | "Last 12 months"
+  | "Last 3 years"
+  | "Last 5 years"
   | "All time";
 
 export const PERIODS: PeriodName[] = [
-  "All time",
-  "Last 12 months",
-  "YTD",
-  "This quarter",
-  "This month",
-  "Last 30 days",
-  "This week",
   "Last 7 days",
+  "This week",
+  "Last 30 days",
+  "This month",
+  "This quarter",
+  "YTD",
+  "Last 12 months",
+  "Last 3 years",
+  "Last 5 years",
+  "All time",
+];
+
+/** Dropdown layout: presets grouped by how far back they look. */
+export const PERIOD_GROUPS: { label: string; items: PeriodName[] }[] = [
+  { label: "Recent", items: ["Last 7 days", "This week", "Last 30 days"] },
+  { label: "Calendar", items: ["This month", "This quarter", "YTD"] },
+  { label: "Long range", items: ["Last 12 months", "Last 3 years", "Last 5 years", "All time"] },
 ];
 
 export type MonthlyRow = { month: string; grossSales: number; orders: number };
@@ -57,7 +68,7 @@ const addMonths = (day: string, n: number) => {
 const minDay = (a: string, b: string) => (a < b ? a : b);
 const maxDay = (a: string, b: string) => (a > b ? a : b);
 
-export function windowFor(
+function rawWindowFor(
   period: PeriodName,
   today: string,
   earliest: string,
@@ -94,9 +105,47 @@ export function windowFor(
     }
     case "Last 12 months":
       return { start: addDays(today, -364), end: today, prevStart: addDays(today, -729), prevEnd: addDays(today, -365) };
+    case "Last 3 years":
+      return yearsWindow(3, today);
+    case "Last 5 years":
+      return yearsWindow(5, today);
     default:
       return { start: minDay(earliest, today), end: today, prevStart: null, prevEnd: null };
   }
+}
+
+/** N whole calendar years back from today, compared with the N years before that. */
+function yearsWindow(years: number, today: string): Window {
+  const shift = (day: string, n: number) => {
+    const d = toDate(day);
+    // Feb 29 falls back to Feb 28 when the target year is not a leap year
+    const t = new Date(Date.UTC(d.getUTCFullYear() + n, d.getUTCMonth(), d.getUTCDate()));
+    if (t.getUTCMonth() !== d.getUTCMonth()) t.setUTCDate(0);
+    return fmt(t);
+  };
+  const start = addDays(shift(today, -years), 1);
+  const prevEnd = addDays(start, -1);
+  return { start, end: today, prevStart: addDays(shift(prevEnd, -years), 1), prevEnd };
+}
+
+/** Window for a period. The start is never earlier than the first day we have data for, and the
+ *  previous-period comparison is dropped when that period would only be partly covered by data. */
+export function windowFor(
+  period: PeriodName,
+  today: string,
+  earliest: string,
+): Window {
+  const win = rawWindowFor(period, today, earliest);
+  if (period === "All time") return win;
+  const first = minDay(earliest, today);
+  const start = maxDay(win.start, first);
+  const prevOk = !!win.prevStart && win.prevStart >= first;
+  return {
+    start: minDay(start, win.end),
+    end: win.end,
+    prevStart: prevOk ? win.prevStart : null,
+    prevEnd: prevOk ? win.prevEnd : null,
+  };
 }
 
 /** Sales + orders for one division between two days (inclusive). Exact where daily data exists,

@@ -20,7 +20,7 @@ import {
 } from "recharts";
 import { useTheme } from "next-themes";
 import {
-  PERIODS,
+  PERIOD_GROUPS,
   bucketsFor,
   percentChange,
   prettyDay,
@@ -131,7 +131,6 @@ const organizationOptions: OrganizationName[] = [
   "Instruments Division",
   "Vehicles Division",
 ];
-const periodOptions: PeriodName[] = PERIODS;
 const deptOptions: { value: AdminDept; label: string }[] = [
   { value: "none", label: "Unassigned" },
   { value: "vehicle", label: "Vehicles Division" },
@@ -387,6 +386,7 @@ const RevenueChart: React.FC<{
             dataKey={byMonth ? "month" : "name"}
             axisLine={false}
             tickLine={false}
+            minTickGap={24}
             tick={{ fill: "var(--muted-foreground)", fontSize: 9 }}
           />
           <YAxis
@@ -1193,6 +1193,19 @@ const Page: React.FC = () => {
     setNotice("");
   };
 
+  useEffect(() => {
+    if (!periodOpen && !organizationOpen && !notificationsOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPeriodOpen(false);
+        setOrganizationOpen(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [periodOpen, organizationOpen, notificationsOpen]);
+
   const closeMenus = (): void => {
     setOrganizationOpen(false);
     setPeriodOpen(false);
@@ -1408,19 +1421,52 @@ const Page: React.FC = () => {
                   <span className="text-muted-foreground">⌄</span>
                 </button>
                 {periodOpen && (
-                  <div className="absolute right-0 top-11 z-40 w-40 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-                    {periodOptions.map((item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => {
-                          setPeriod(item);
-                          setPeriodOpen(false);
-                        }}
-                        className={`w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-accent ${period === item ? "bg-accent font-semibold" : ""}`}
-                      >
-                        {item}
-                      </button>
+                  <div
+                    role="listbox"
+                    aria-label="Date range"
+                    className="absolute right-0 top-11 z-40 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+                  >
+                    {PERIOD_GROUPS.map((group) => (
+                      <div key={group.label} className="py-1 first:pt-0.5 last:pb-0.5">
+                        <p className="px-3 pb-1 pt-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                          {group.label}
+                        </p>
+                        {group.items.map((item) => {
+                          const w = windowFor(
+                            item,
+                            today,
+                            earliestMonth ? `${earliestMonth}-01` : today,
+                          );
+                          const active = period === item;
+                          return (
+                            <button
+                              key={item}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              onClick={() => {
+                                setPeriod(item);
+                                setPeriodOpen(false);
+                              }}
+                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-1.5 text-left hover:bg-accent ${active ? "bg-accent" : ""}`}
+                            >
+                              <span className="min-w-0">
+                                <span className={`block text-xs ${active ? "font-semibold" : ""}`}>
+                                  {item}
+                                </span>
+                                <span className="block truncate text-[10px] text-muted-foreground">
+                                  {prettyDay(w.start)} – {prettyDay(w.end)}
+                                </span>
+                              </span>
+                              {active && (
+                                <span aria-hidden="true" className="text-xs text-primary">
+                                  ✓
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     ))}
                   </div>
                 )}
@@ -1554,10 +1600,14 @@ const Page: React.FC = () => {
                 }
                 className="rounded-md border border-border bg-card px-2 py-1.5 text-[11px] text-foreground"
               >
-                {periodOptions.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
+                {PERIOD_GROUPS.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.items.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
