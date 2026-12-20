@@ -30,6 +30,7 @@ export const PERIOD_GROUPS: { label: string; items: PeriodName[] }[] = [
   { label: "Calendar", items: ["This month", "This quarter", "YTD"] },
   { label: "Long range", items: ["Last 1 year", "Last 3 years", "Last 5 years", "All time"] },
 ];
+const HISTORY: PeriodName[] = ["Last 1 year", "Last 3 years", "Last 5 years"];
 
 export type MonthlyRow = { month: string; grossSales: number; orders: number };
 export type DailyRow = { day: string; grossSales: number; orders: number };
@@ -159,6 +160,17 @@ export function windowFor(
     prevStart: prevOk ? win.prevStart : null,
     prevEnd: prevOk ? win.prevEnd : null,
   };
+}
+
+export function isPeriodAvailable(
+  period: PeriodName,
+  today: string,
+  earliest: string,
+  graceDays = 31,
+): boolean {
+  if (!HISTORY.includes(period)) return true;
+  const { start } = rawWindowFor(period, today, earliest);
+  return daysBetween(start, earliest) <= graceDays;
 }
 
 /** Sales + orders for one division between two days (inclusive). Exact where daily data exists,

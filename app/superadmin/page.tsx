@@ -22,6 +22,7 @@ import { useTheme } from "next-themes";
 import {
   PERIOD_GROUPS,
   bucketsFor,
+  isPeriodAvailable,
   percentChange,
   prettyDay,
   sumRange,
@@ -31,6 +32,7 @@ import {
   type PeriodName,
   type Sum,
 } from "@/lib/period";
+import { toast } from "sonner";
 
 type DashboardSection =
   | "Overview"
@@ -1446,17 +1448,20 @@ const Page: React.FC = () => {
                         {group.items.map((item) => {
                           const w = windowFor(item, today, earliestDay);
                           const active = period === item;
+                          const available = isPeriodAvailable(item, today, earliestDay);
                           return (
                             <button
                               key={item}
                               type="button"
                               role="option"
+                              disabled={!available}
                               aria-selected={active}
+                              title={available ? undefined : "Not enough data history"}
                               onClick={() => {
                                 setPeriod(item);
                                 setPeriodOpen(false);
                               }}
-                              className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-1.5 text-left hover:bg-accent ${active ? "bg-accent" : ""}`}
+                              className={`${!available ? "cursor-not-allowed" : ""} flex w-full items-center justify-between gap-3 rounded-lg px-3 py-1.5 text-left hover:bg-accent ${active ? "bg-accent" : ""}`}
                             >
                               <span className="min-w-0">
                                 <span className={`block text-xs ${active ? "font-semibold" : ""}`}>
